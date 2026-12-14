@@ -1,13 +1,35 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { hashPassword } from './auth.ts';
+import { hashPassword, registerSessionSecretProvider } from './auth.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY
+);
+
+function resolveWritableDataDir(): string {
+  if (!IS_SERVERLESS) {
+    const localDir = path.resolve(process.cwd(), 'data');
+    try {
+      if (!fs.existsSync(localDir)) {
+        fs.mkdirSync(localDir, { recursive: true });
+      }
+      fs.accessSync(localDir, fs.constants.W_OK);
+      return localDir;
+    } catch {
+      // Fall back to OS temp dir on read-only hosts
+    }
+  }
+  const tmpDir = path.join(os.tmpdir(), 'ironvale-data');
+  if (!fs.existsSync(tmpDir)) {
+    fs.mkdirSync(tmpDir, { recursive: true });
+  }
+  return tmpDir;
 }
 
+const DATA_DIR = resolveWritableDataDir();
 const DB_PATH = path.join(DATA_DIR, 'ironvale.db');
 export const rawDb = new DatabaseSync(DB_PATH);
 
@@ -248,6 +270,19 @@ export function ensureHeadAdminExists(): void {
     `).run('Rahin', 'Rk', 'rahinemp@gmail.com', hashPassword('rahin5566'), new Date().toISOString());
   }
 }
+
+export function getOrCreateSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret) return envSecret;
+  let secret = getSetting('session_secret', '').trim();
+  if (!secret) {
+    secret = crypto.randomBytes(32).toString('hex');
+    setSetting('session_secret', secret);
+  }
+  return secret;
+}
+
+registerSessionSecretProvider(getOrCreateSessionSecret);
 
 function seedInitialData(): void {
   const defaultSettings: Record<string, string> = {

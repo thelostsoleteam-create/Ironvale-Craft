@@ -3,9 +3,18 @@ import type { Request } from 'express';
 import nodemailer from 'nodemailer';
 
 const EPHEMERAL_SECRET = crypto.randomBytes(32).toString('hex');
+let externalSecretProvider: (() => string) | null = null;
+
+export function registerSessionSecretProvider(fn: () => string): void {
+  externalSecretProvider = fn;
+}
 
 function getSessionSecret(): string {
-  return process.env.SESSION_SECRET || EPHEMERAL_SECRET;
+  const envSecret = process.env.SESSION_SECRET?.trim();
+  if (envSecret) return envSecret;
+  const provided = externalSecretProvider?.().trim();
+  if (provided) return provided;
+  return EPHEMERAL_SECRET;
 }
 
 export function hashPassword(password: string): string {

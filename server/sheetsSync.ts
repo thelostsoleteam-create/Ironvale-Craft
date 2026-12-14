@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   db,
   ensureHeadAdminExists,
@@ -127,6 +128,10 @@ const AUTO_INC_TABLES: ReadonlySet<SyncTableName> = new Set([
   'admin_logs',
 ]);
 
+export const IS_SERVERLESS = Boolean(
+  process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY
+);
+
 const LOCAL_ONLY_SETTINGS = new Set(['sheets_webhook_url', 'sheets_api_secret']);
 const ALLOWED_APPS_SCRIPT_HOSTS = new Set(['script.google.com', 'script.googleusercontent.com']);
 const MAX_DIRECT_CELL_LEN = 40_000;
@@ -135,6 +140,8 @@ const uploadedBlobIds = new Set<string>();
 const dirtyTables = new Set<SyncTableName>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let syncQueue: Promise<void> = Promise.resolve();
+let initPromise: Promise<void> | null = null;
+let lastPulledAtMs = 0;
 
 interface SyncRuntimeStatus {
   lastSyncAt: string | null;
@@ -375,7 +382,15 @@ function enqueueSyncTask<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
-async function flushDirtyTablesNow(): Promise<void> {
+export function hasPendingSheetsFlush(): boolean {
+  return dirtyTables.size > 0 && Boolean(getActiveAppsScriptCredentials().url);
+}
+
+export async function flushDirtyTablesNow(): Promise<void> {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
   if (dirtyTables.size === 0) return;
   const { url, secret } = getActiveAppsScriptCredentials();
   if (!url) {
@@ -398,6 +413,7 @@ async function flushDirtyTablesNow(): Promise<void> {
         uploadedBlobIds.add(blobId);
       }
       runtimeStatus.lastSyncAt = new Date().toISOString();
+      lastPulledAtMs = Date.now();
       runtimeStatus.lastSyncStatus = 'ok';
       runtimeStatus.lastSyncError = '';
       if (typeof res.spreadsheetName === 'string') runtimeStatus.spreadsheetName = res.spreadsheetName;
@@ -415,6 +431,7 @@ async function flushDirtyTablesNow(): Promise<void> {
 }
 
 function scheduleFlush(): void {
+  if (IS_SERVERLESS) return;
   const { url } = getActiveAppsScriptCredentials();
   if (!url) return;
   if (flushTimer) clearTimeout(flushTimer);
@@ -453,6 +470,7 @@ export async function initSheetsBackend(): Promise<void> {
       }
 
       runtimeStatus.lastSyncAt = new Date().toISOString();
+      lastPulledAtMs = Date.now();
       runtimeStatus.lastSyncStatus = 'ok';
       runtimeStatus.lastSyncError = '';
       if (typeof res.spreadsheetName === 'string') runtimeStatus.spreadsheetName = res.spreadsheetName;
@@ -469,6 +487,32 @@ export async function initSheetsBackend(): Promise<void> {
       console.error('[SheetsSync] Startup hydration warning:', runtimeStatus.lastSyncError);
     }
   });
+}
+
+export function ensureSheetsBackendReady(): Promise<void> {
+  if (!initPromise) {
+    initPromise = initSheetsBackend().catch(() => {
+      initPromise = null;
+    });
+  }
+  return initPromise;
+}
+
+export async function refreshSheetsIfStale(maxAgeMs = 15_000): Promise<void> {
+  if (!IS_SERVERLESS) return;
+  const { url } = getActiveAppsScriptCredentials();
+  if (!url || dirtyTables.size > 0) return;
+  if (Date.now() - lastPulledAtMs < maxAgeMs) return;
+
+  try {
+    await pullAllFromSheets();
+    lastPulledAtMs = Date.now();
+  } catch (err) {
+    console.warn(
+      '[SheetsSync] Background refresh skipped:',
+      err instanceof Error ? err.message : 'Unknown error'
+    );
+  }
 }
 
 export async function testSheetsConnection(customUrl?: string, customSecret?: string) {
@@ -628,6 +672,7 @@ export function getSheetsConfigSummary() {
   return {
     configured: Boolean(active.url),
     source: active.source,
+    isServerless: IS_SERVERLESS,
     scriptUrlMasked: maskUrl(active.url),
     hasSecret: Boolean(active.secret),
     lastSyncAt: runtimeStatus.lastSyncAt,
@@ -641,10 +686,18 @@ export function getSheetsConfigSummary() {
 }
 
 export function getAppsScriptCode(): string {
-  const baseDir = path.resolve(process.cwd(), 'google-apps-script');
-  const scriptPath = path.resolve(baseDir, 'Code.gs');
-  if (!scriptPath.startsWith(baseDir + path.sep)) {
-    throw new Error('Invalid script path.');
+  const candidates = [
+    path.resolve(process.cwd(), 'google-apps-script', 'Code.gs'),
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'google-apps-script', 'Code.gs'),
+  ];
+  for (const scriptPath of candidates) {
+    try {
+      if (fs.existsSync(scriptPath)) {
+        return fs.readFileSync(scriptPath, 'utf8');
+      }
+    } catch {
+      // Try next candidate
+    }
   }
-  return fs.readFileSync(scriptPath, 'utf8');
+  return '// See google-apps-script/Code.gs in the repository for the Apps Script backend source.';
 }

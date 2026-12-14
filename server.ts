@@ -1,8 +1,7 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import dotenv from 'dotenv';
-import express, { type NextFunction, type Request, type Response } from 'express';
-import { createServer as createViteServer } from 'vite';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import {
   dispatchOtpEmail,
   extractClientIp,
@@ -18,11 +17,15 @@ import { db, getSetting, setSetting } from './server/db.ts';
 import { isAllowedPublicHost, pingMinecraftServer, type MinecraftServerStatus } from './server/minecraftPing.ts';
 import {
   disconnectSheetsConfiguration,
+  ensureSheetsBackendReady,
+  flushDirtyTablesNow,
   getAppsScriptCode,
   getSheetsConfigSummary,
-  initSheetsBackend,
+  hasPendingSheetsFlush,
+  IS_SERVERLESS,
   pullAllFromSheets,
   pushAllToSheets,
+  refreshSheetsIfStale,
   saveSheetsConfiguration,
   testSheetsConnection,
 } from './server/sheetsSync.ts';
@@ -240,12 +243,60 @@ function requireSuperAdmin(req: AuthedRequest, res: Response, next: NextFunction
 
 let statusCache: { expiresAt: number; data: MinecraftServerStatus } | null = null;
 
-async function startServer() {
-  await initSheetsBackend();
+let cachedAppPromise: Promise<Express> | null = null;
+
+export async function getApiApp(): Promise<Express> {
+  if (!cachedAppPromise) {
+    cachedAppPromise = createApiApp().catch((err) => {
+      cachedAppPromise = null;
+      throw err;
+    });
+  }
+  return cachedAppPromise;
+}
+
+async function createApiApp(): Promise<Express> {
+  await ensureSheetsBackendReady();
 
   const app = express();
   app.set('trust proxy', 1);
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    if (req.body !== undefined && !(req as unknown as { _body?: boolean })._body) {
+      (req as unknown as { _body?: boolean })._body = true;
+    }
+    next();
+  });
   app.use(express.json({ limit: '4mb' }));
+
+  app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      await ensureSheetsBackendReady();
+      if (IS_SERVERLESS && !req.path.startsWith('/staff/sheets/')) {
+        await refreshSheetsIfStale(15_000);
+      }
+
+      if (IS_SERVERLESS) {
+        const origJson = res.json.bind(res);
+        let flushed = false;
+        res.json = ((body: unknown) => {
+          if (flushed || !hasPendingSheetsFlush()) {
+            return origJson(body);
+          }
+          flushed = true;
+          void flushDirtyTablesNow()
+            .catch(() => undefined)
+            .finally(() => {
+              origJson(body);
+            });
+          return res;
+        }) as typeof res.json;
+      }
+
+      next();
+    } catch (err) {
+      next(err);
+    }
+  });
 
   // Live Minecraft Server Status
   app.get('/api/server-status', async (_req, res) => {
@@ -1983,9 +2034,15 @@ async function startServer() {
     }
   });
 
-  // Vite middleware in development, static dist in production
+  return app;
+}
+
+async function startStandaloneServer() {
+  const app = await getApiApp();
   const isProd = process.env.NODE_ENV === 'production';
+
   if (!isProd) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -1999,10 +2056,12 @@ async function startServer() {
     });
   }
 
-  const port = 3000;
+  const port = Number(process.env.PORT || 3000);
   app.listen(port, '0.0.0.0', () => {
     console.log(`Ironvale Craft server listening on http://localhost:${port}`);
   });
 }
 
-startServer();
+if (!IS_SERVERLESS && process.env.IRONVALE_NO_LISTEN !== 'true') {
+  void startStandaloneServer();
+}

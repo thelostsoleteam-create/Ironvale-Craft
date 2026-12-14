@@ -2718,6 +2718,29 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
               </div>
             )}
 
+            <div className="rounded-lg border border-white/10 bg-[#0e1114] p-3.5 space-y-1.5 text-xs">
+              <p className="font-semibold text-[#f0ede6]">
+                Vercel / Production Hosting Setup
+              </p>
+              <p className="text-[#9ea6af] leading-relaxed">
+                For Vercel deployments, add{' '}
+                <span className="font-mono text-emerald-400">GOOGLE_APPS_SCRIPT_URL</span>{' '}
+                (and optional{' '}
+                <span className="font-mono text-emerald-400">GOOGLE_APPS_SCRIPT_SECRET</span>{' '}
+                +{' '}
+                <span className="font-mono text-emerald-400">SESSION_SECRET</span>) in{' '}
+                <span className="text-[#f0ede6]">Vercel → Settings → Environment Variables</span>{' '}
+                and redeploy so every serverless instance loads directly from your Google Sheet.
+              </p>
+              {sheetsStatus?.isServerless && sheetsStatus.source !== 'env' && (
+                <p className="text-amber-300">
+                  Serverless mode detected without environment variables — save your{' '}
+                  <span className="font-mono">/exec</span> URL in Vercel Environment Variables so
+                  cold starts keep your sheet connected.
+                </p>
+              )}
+            </div>
+
             <form onSubmit={handleSaveSheetsConfig} className="space-y-4 border-t border-white/10 pt-5">
               <div>
                 <label className="block text-xs font-medium text-[#b4bcc5] mb-1.5">
