@@ -185,12 +185,61 @@ function requireUser(req: AuthedRequest, res: Response, next: NextFunction): voi
   next();
 }
 
+interface AdminAuthRequestRecord {
+  id: string;
+  adminPk: number;
+  adminId: string;
+  username: string;
+  email: string;
+  ipAddress: string;
+  reason: string;
+  status: 'pending' | 'approved' | 'denied' | 'revoked';
+  requestedAt: string;
+  reviewedAt: string;
+  reviewedBy: string;
+}
+
+function readAdminAuthRequests(): AdminAuthRequestRecord[] {
+  const raw = getSetting('admin_auth_requests', '[]');
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as AdminAuthRequestRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeAdminAuthRequests(requests: AdminAuthRequestRecord[]): void {
+  setSetting('admin_auth_requests', JSON.stringify(requests.slice(0, 100)));
+}
+
+function isHeadAdminRow(adminRow: { admin_id: string; is_super_admin: number }): boolean {
+  return Boolean(adminRow.is_super_admin) && adminRow.admin_id.toLowerCase() === 'rahin';
+}
+
+function isAdminAuthorized(adminRow: { admin_id: string; is_super_admin: number; status: string }): boolean {
+  if (isHeadAdminRow(adminRow)) {
+    return true;
+  }
+  if (adminRow.status !== 'active') {
+    return false;
+  }
+  const requests = readAdminAuthRequests();
+  const latestForAdmin = requests.find(
+    (r) => r.adminId.toLowerCase() === adminRow.admin_id.toLowerCase()
+  );
+  return Boolean(latestForAdmin && latestForAdmin.status === 'approved');
+}
+
 function requireStaff(req: AuthedRequest, res: Response, next: NextFunction): void {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   const payload = token ? verifyToken(token) : null;
   if (!payload || payload.role !== 'staff' || !Number.isInteger(payload.sub) || payload.sub < 1) {
-    res.status(401).json({ error: 'Staff authorization required.' });
+    res.status(401).json({
+      error: 'Please sign in to the Staff Console with your Admin ID.',
+      code: 'STAFF_SIGNIN_REQUIRED',
+    });
     return;
   }
 
@@ -212,13 +261,26 @@ function requireStaff(req: AuthedRequest, res: Response, next: NextFunction): vo
     res.status(401).json({ error: 'Admin account no longer exists.' });
     return;
   }
-  if (adminRow.status === 'suspended') {
-    res.status(403).json({
-      error:
-        adminRow.suspension_reason ||
-        'Your Admin ID is suspended. Only Head Admin (Rahin) can unsuspend this account.',
-    });
-    return;
+
+  const isHeadAdmin = isHeadAdminRow(adminRow);
+  if (!isHeadAdmin) {
+    if (adminRow.status === 'suspended') {
+      res.status(403).json({
+        error:
+          adminRow.suspension_reason ||
+          'Your Admin ID is suspended. Request authorization from Head Admin (Rahin) to restore access.',
+        code: 'AUTHORIZATION_REQUIRED',
+      });
+      return;
+    }
+    if (!isAdminAuthorized(adminRow)) {
+      res.status(403).json({
+        error:
+          'Authorization required from Head Admin (Rahin). Please submit an authorization request on the Staff Login page.',
+        code: 'AUTHORIZATION_REQUIRED',
+      });
+      return;
+    }
   }
 
   req.auth = payload;
@@ -227,7 +289,7 @@ function requireStaff(req: AuthedRequest, res: Response, next: NextFunction): vo
     adminId: adminRow.admin_id,
     username: adminRow.username,
     email: adminRow.email,
-    isSuperAdmin: Boolean(adminRow.is_super_admin) && adminRow.admin_id.toLowerCase() === 'rahin',
+    isSuperAdmin: isHeadAdmin,
   };
   next();
 }
@@ -1128,7 +1190,7 @@ async function createApiApp(): Promise<Express> {
         }
       | undefined;
 
-    if (!adminRow || adminRow.status === 'suspended') {
+    if (!adminRow || !isAdminAuthorized(adminRow)) {
       res.json({ isAuthenticated: false, admin: null });
       return;
     }
@@ -1174,18 +1236,43 @@ async function createApiApp(): Promise<Express> {
       return;
     }
 
-    if (adminRow.status === 'suspended') {
-      res.status(403).json({
-        error:
-          adminRow.suspension_reason ||
-          'This Admin ID is suspended. Only Head Admin (Rahin) can unsuspend it.',
-        status: 'suspended',
-      });
-      return;
-    }
-
+    const isHeadAdmin = isHeadAdminRow(adminRow);
     const clientIp = extractClientIp(req);
     const now = new Date().toISOString();
+
+    if (!isHeadAdmin) {
+      const existingRequests = readAdminAuthRequests();
+      const pendingReq = existingRequests.find(
+        (r) => r.adminId.toLowerCase() === adminRow.admin_id.toLowerCase() && r.status === 'pending'
+      );
+
+      if (adminRow.status === 'suspended') {
+        res.status(403).json({
+          error:
+            adminRow.suspension_reason ||
+            'This Admin ID is suspended. Submit an authorization request to Head Admin (Rahin) to restore access.',
+          status: 'suspended',
+          needsAuthorization: true,
+          hasPendingRequest: Boolean(pendingReq),
+          adminId: adminRow.admin_id,
+        });
+        return;
+      }
+
+      if (!isAdminAuthorized(adminRow)) {
+        res.status(403).json({
+          error: pendingReq
+            ? 'Your authorization request is waiting for Head Admin (Rahin) approval.'
+            : 'Head Admin (Rahin) authorization is required before this Admin ID can access the Staff Console.',
+          status: 'authorization_required',
+          needsAuthorization: true,
+          hasPendingRequest: Boolean(pendingReq),
+          adminId: adminRow.admin_id,
+        });
+        return;
+      }
+    }
+
     const knownIp = db
       .prepare('SELECT id FROM admin_ips WHERE admin_pk = ? AND ip_address = ?')
       .get(adminRow.id, clientIp);
@@ -1201,10 +1288,8 @@ async function createApiApp(): Promise<Express> {
         .prepare('SELECT COUNT(*) as c FROM admin_ips WHERE admin_pk = ?')
         .get(adminRow.id) as { c: number };
 
-      const isHeadAdmin = Boolean(adminRow.is_super_admin) && adminRow.admin_id.toLowerCase() === 'rahin';
-
       if (ipCountRow.c >= MAX_ADMIN_IPS && !isHeadAdmin) {
-        const reason = `Account automatically suspended: login attempted from unauthorized IP (${clientIp}). Allowed limit is ${MAX_ADMIN_IPS} unique IPs. Only Rahin can unsuspend this Admin ID.`;
+        const reason = `Account automatically suspended: login attempted from unauthorized IP (${clientIp}). Allowed limit is ${MAX_ADMIN_IPS} unique IPs. Request authorization from Rahin to restore access.`;
         db.prepare("UPDATE admins SET status = 'suspended', suspension_reason = ? WHERE id = ?").run(
           reason,
           adminRow.id
@@ -1219,9 +1304,15 @@ async function createApiApp(): Promise<Express> {
           details: reason,
           ipAddress: clientIp,
         });
+        const pendingReq = readAdminAuthRequests().find(
+          (r) => r.adminId.toLowerCase() === adminRow.admin_id.toLowerCase() && r.status === 'pending'
+        );
         res.status(403).json({
           error: reason,
           status: 'suspended',
+          needsAuthorization: true,
+          hasPendingRequest: Boolean(pendingReq),
+          adminId: adminRow.admin_id,
         });
         return;
       }
@@ -1231,13 +1322,12 @@ async function createApiApp(): Promise<Express> {
       ).run(adminRow.id, clientIp, now, now);
     }
 
-    const isSuperAdmin = Boolean(adminRow.is_super_admin) && adminRow.admin_id.toLowerCase() === 'rahin';
     const token = signToken({
       sub: adminRow.id,
       role: 'staff',
       email: adminRow.email,
       adminId: adminRow.admin_id,
-      isSuperAdmin,
+      isSuperAdmin: isHeadAdmin,
     });
 
     recordAdminLog({
@@ -1255,6 +1345,166 @@ async function createApiApp(): Promise<Express> {
       token,
       admin: formatAdminRow(adminRow),
     });
+  });
+
+  // Other admins submit an Authorization Request to Head Admin (Rahin)
+  app.post('/api/staff/auth-requests', async (req, res) => {
+    const body = req.body as { adminId?: string; password?: string; reason?: string };
+    const adminId = (body.adminId || '').trim();
+    const password = body.password || '';
+    const reason = (body.reason || '').trim().slice(0, 300);
+
+    if (!adminId || !password) {
+      res.status(400).json({ error: 'Valid Admin ID and password are required to submit an authorization request.' });
+      return;
+    }
+
+    const adminRow = db
+      .prepare('SELECT id, admin_id, username, email, password_hash, is_super_admin, status FROM admins WHERE LOWER(admin_id) = LOWER(?)')
+      .get(adminId) as
+      | {
+          id: number;
+          admin_id: string;
+          username: string;
+          email: string;
+          password_hash: string;
+          is_super_admin: number;
+          status: string;
+        }
+      | undefined;
+
+    if (!adminRow || !verifyPassword(password, adminRow.password_hash)) {
+      res.status(401).json({ error: 'Invalid Admin ID or password.' });
+      return;
+    }
+
+    if (isHeadAdminRow(adminRow)) {
+      res.status(400).json({ error: 'Head Admin (Rahin) does not require authorization.' });
+      return;
+    }
+
+    const clientIp = extractClientIp(req);
+    const now = new Date().toISOString();
+    const list = readAdminAuthRequests();
+    const existingPending = list.find(
+      (r) => r.adminId.toLowerCase() === adminRow.admin_id.toLowerCase() && r.status === 'pending'
+    );
+
+    if (existingPending) {
+      if (reason) existingPending.reason = reason;
+      existingPending.ipAddress = clientIp;
+      existingPending.requestedAt = now;
+      writeAdminAuthRequests(list);
+      await flushDirtyTablesNow();
+      res.json({ ok: true, alreadyPending: true, request: existingPending });
+      return;
+    }
+
+    const newReq: AdminAuthRequestRecord = {
+      id: crypto.randomUUID(),
+      adminPk: adminRow.id,
+      adminId: adminRow.admin_id,
+      username: adminRow.username,
+      email: adminRow.email,
+      ipAddress: clientIp,
+      reason: reason || 'Requesting authorization to access Staff Console.',
+      status: 'pending',
+      requestedAt: now,
+      reviewedAt: '',
+      reviewedBy: '',
+    };
+
+    writeAdminAuthRequests([newReq, ...list]);
+    recordAdminLog({
+      adminPk: adminRow.id,
+      adminId: adminRow.admin_id,
+      adminUsername: adminRow.username,
+      adminEmail: adminRow.email,
+      action: 'Requested Staff Authorization',
+      target: 'Rahin',
+      details: newReq.reason,
+      ipAddress: clientIp,
+    });
+
+    await flushDirtyTablesNow();
+    res.status(201).json({ ok: true, request: newReq });
+  });
+
+  // Head Admin (Rahin) Only: View & Review Authorization Requests
+  app.get('/api/staff/auth-requests', requireStaff, requireSuperAdmin, (_req, res) => {
+    res.json({ requests: readAdminAuthRequests() });
+  });
+
+  app.patch('/api/staff/auth-requests/:id', requireStaff, requireSuperAdmin, async (req: AuthedRequest, res) => {
+    const reqId = (req.params.id || '').trim();
+    const { action, resetIps } = req.body as { action?: string; resetIps?: boolean };
+    if (!reqId || !['approve', 'deny', 'revoke'].includes(action || '')) {
+      res.status(400).json({ error: 'Valid authorization action (approve, deny, revoke) is required.' });
+      return;
+    }
+
+    const list = readAdminAuthRequests();
+    const targetReq = list.find((r) => r.id === reqId);
+    if (!targetReq) {
+      res.status(404).json({ error: 'Authorization request not found.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const nextStatus = action === 'approve' ? 'approved' : action === 'deny' ? 'denied' : 'revoked';
+    const updatedList = list.map((item) => {
+      if (item.adminId.toLowerCase() !== targetReq.adminId.toLowerCase()) return item;
+      if (item.id === reqId || item.status === 'pending' || (nextStatus !== 'approved' && item.status === 'approved')) {
+        return {
+          ...item,
+          status: item.id === reqId ? nextStatus : nextStatus === 'approved' ? 'approved' : nextStatus,
+          reviewedAt: now,
+          reviewedBy: req.admin!.adminId,
+        } as AdminAuthRequestRecord;
+      }
+      return item;
+    });
+
+    // Ensure the reviewed item stays newest for isAdminAuthorized lookup
+    const reviewedItem = updatedList.find((r) => r.id === reqId)!;
+    const reordered = [reviewedItem, ...updatedList.filter((r) => r.id !== reqId)];
+    writeAdminAuthRequests(reordered);
+
+    if (action === 'approve') {
+      db.prepare("UPDATE admins SET status = 'active', suspension_reason = '' WHERE LOWER(admin_id) = LOWER(?)").run(
+        targetReq.adminId
+      );
+      if (resetIps) {
+        const adm = db
+          .prepare('SELECT id FROM admins WHERE LOWER(admin_id) = LOWER(?)')
+          .get(targetReq.adminId) as { id: number } | undefined;
+        if (adm) {
+          db.prepare('DELETE FROM admin_ips WHERE admin_pk = ?').run(adm.id);
+        }
+      }
+    }
+
+    recordAdminLog({
+      adminPk: req.admin!.id,
+      adminId: req.admin!.adminId,
+      adminUsername: req.admin!.username,
+      adminEmail: req.admin!.email,
+      action:
+        action === 'approve'
+          ? 'Approved Admin Authorization'
+          : action === 'deny'
+            ? 'Denied Admin Authorization'
+            : 'Revoked Admin Authorization',
+      target: targetReq.adminId,
+      details:
+        action === 'approve' && resetIps
+          ? 'Authorized Staff Console access and reset saved IPs'
+          : `Request #${reqId.slice(0, 8)} marked ${nextStatus}`,
+      ipAddress: extractClientIp(req),
+    });
+
+    await flushDirtyTablesNow();
+    res.json({ ok: true, requests: reordered });
   });
 
   // Head Admin (Rahin) Only: Activity Logs
@@ -1981,15 +2231,15 @@ async function createApiApp(): Promise<Express> {
     });
   });
 
-  // Google Sheets Primary Server Management
-  app.get('/api/staff/sheets/status', requireStaff, (_req, res) => {
+  // Google Sheets Primary Server Management (Head Admin Rahin Only)
+  app.get('/api/staff/sheets/status', requireStaff, requireSuperAdmin, (_req, res) => {
     res.json({
       status: getSheetsConfigSummary(),
       scriptCode: getAppsScriptCode(),
     });
   });
 
-  app.post('/api/staff/sheets/test', requireStaff, async (req, res) => {
+  app.post('/api/staff/sheets/test', requireStaff, requireSuperAdmin, async (req, res) => {
     const body = req.body as { scriptUrl?: string; apiSecret?: string };
     try {
       const result = await testSheetsConnection(body.scriptUrl, body.apiSecret);
@@ -1999,7 +2249,7 @@ async function createApiApp(): Promise<Express> {
     }
   });
 
-  app.put('/api/staff/sheets/config', requireStaff, async (req: AuthedRequest, res) => {
+  app.put('/api/staff/sheets/config', requireStaff, requireSuperAdmin, async (req: AuthedRequest, res) => {
     const body = req.body as { scriptUrl?: string; apiSecret?: string };
     try {
       const ping = await saveSheetsConfiguration(body.scriptUrl || '', body.apiSecret);
@@ -2019,7 +2269,7 @@ async function createApiApp(): Promise<Express> {
     }
   });
 
-  app.delete('/api/staff/sheets/config', requireStaff, (req: AuthedRequest, res) => {
+  app.delete('/api/staff/sheets/config', requireStaff, requireSuperAdmin, (req: AuthedRequest, res) => {
     disconnectSheetsConfiguration();
     recordAdminLog({
       adminPk: req.admin!.id,
@@ -2034,7 +2284,7 @@ async function createApiApp(): Promise<Express> {
     res.json({ ok: true, status: getSheetsConfigSummary() });
   });
 
-  app.post('/api/staff/sheets/push', requireStaff, async (req: AuthedRequest, res) => {
+  app.post('/api/staff/sheets/push', requireStaff, requireSuperAdmin, async (req: AuthedRequest, res) => {
     try {
       const result = await pushAllToSheets();
       recordAdminLog({
@@ -2053,7 +2303,7 @@ async function createApiApp(): Promise<Express> {
     }
   });
 
-  app.post('/api/staff/sheets/pull', requireStaff, async (req: AuthedRequest, res) => {
+  app.post('/api/staff/sheets/pull', requireStaff, requireSuperAdmin, async (req: AuthedRequest, res) => {
     try {
       const result = await pullAllFromSheets();
       pingCache = null;

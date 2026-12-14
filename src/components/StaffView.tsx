@@ -2,10 +2,12 @@ import {
   Ban,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   Database,
   ExternalLink,
   Eye,
+  KeyRound,
   LogOut,
   Mail,
   Pencil,
@@ -20,9 +22,10 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import { api, setStaffToken } from '../api';
+import { ApiError, api, setStaffToken } from '../api';
 import { EMAILJS_CONFIG, EMAILJS_TEMPLATE_HTML, sendEmailViaEmailJs } from '../lib/emailjs';
 import type {
+  AdminAuthRequest,
   AdminLogRecord,
   Announcement,
   SheetsBackendStatus,
@@ -50,8 +53,25 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
   const [logsLoading, setLogsLoading] = useState(false);
 
   const [tab, setTab] = useState<
-    'applications' | 'all_users' | 'email' | 'hiring_admin' | 'logs' | 'announcements' | 'server' | 'sheets'
+    | 'applications'
+    | 'all_users'
+    | 'email'
+    | 'hiring_admin'
+    | 'auth_requests'
+    | 'logs'
+    | 'announcements'
+    | 'server'
+    | 'sheets'
   >('applications');
+  const [authRequests, setAuthRequests] = useState<AdminAuthRequest[]>([]);
+  const [authReqLoading, setAuthReqLoading] = useState(false);
+  const [reviewingReqId, setReviewingReqId] = useState<string | null>(null);
+  const [showRequestAccess, setShowRequestAccess] = useState(false);
+  const [reqAccessReason, setReqAccessReason] = useState('');
+  const [reqAccessSending, setReqAccessSending] = useState(false);
+  const [reqAccessMsg, setReqAccessMsg] = useState('');
+  const [reqAccessError, setReqAccessError] = useState('');
+  const [hasPendingAuthRequest, setHasPendingAuthRequest] = useState(false);
   const [users, setUsers] = useState<StaffUserRecord[]>([]);
   const [statusFilter, setStatusFilter] = useState<'all' | 'pending_review' | 'approved' | 'suspended' | 'banned' | 'rejected'>('all');
   const [selectedApplicant, setSelectedApplicant] = useState<StaffUserRecord | null>(null);
@@ -135,6 +155,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
   const [copiedCodeGs, setCopiedCodeGs] = useState(false);
 
   const loadSheetsStatus = async () => {
+    if (!currentAdmin?.isSuperAdmin) return;
     try {
       const shRes = await api.getSheetsStatus();
       setSheetsStatus(shRes.status);
@@ -146,11 +167,10 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
 
   const loadStaffData = async () => {
     try {
-      const [uRes, sRes, aRes, shRes] = await Promise.all([
+      const [uRes, sRes, aRes] = await Promise.all([
         api.getStaffUsers(),
         api.getServerSettings(),
         api.getStaffAdmins(),
-        api.getSheetsStatus(),
       ]);
       setUsers(uRes.users);
       setServerName(sRes.serverName);
@@ -163,21 +183,32 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
       serverFormDirtyRef.current = false;
       setCurrentAdmin(aRes.currentAdmin);
       setAdminsList(aRes.admins);
-      setSheetsStatus(shRes.status);
-      setAppsScriptCode(shRes.scriptCode);
       if (aRes.currentAdmin.isSuperAdmin) {
-        const lRes = await api.getAdminLogs();
+        const [lRes, reqRes, shRes] = await Promise.all([
+          api.getAdminLogs(),
+          api.getAdminAuthRequests(),
+          api.getSheetsStatus(),
+        ]);
         setAdminLogs(lRes.logs);
+        setAuthRequests(reqRes.requests);
+        setSheetsStatus(shRes.status);
+        setAppsScriptCode(shRes.scriptCode);
       } else {
         setAdminLogs([]);
+        setAuthRequests([]);
+        setSheetsStatus(null);
+        setAppsScriptCode('');
       }
     } catch {
-      // Token may have expired or admin suspended
+      // Token may have expired or admin authorization was revoked
       setStaffToken(null);
       setAuthed(false);
       setCurrentAdmin(null);
       setAdminsList([]);
       setAdminLogs([]);
+      setAuthRequests([]);
+      setSheetsStatus(null);
+      setAppsScriptCode('');
     }
   };
 
@@ -191,6 +222,19 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
       // Handled smoothly
     } finally {
       setLogsLoading(false);
+    }
+  };
+
+  const refreshAuthRequests = async () => {
+    if (!currentAdmin?.isSuperAdmin) return;
+    setAuthReqLoading(true);
+    try {
+      const reqRes = await api.getAdminAuthRequests();
+      setAuthRequests(reqRes.requests);
+    } catch {
+      // Handled smoothly
+    } finally {
+      setAuthReqLoading(false);
     }
   };
 
@@ -212,16 +256,14 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
     const refreshStaffLists = async () => {
       if (document.visibilityState !== 'visible') return;
       try {
-        const [uRes, aRes, shRes, sRes] = await Promise.all([
+        const [uRes, aRes, sRes] = await Promise.all([
           api.getStaffUsers(),
           api.getStaffAdmins(),
-          api.getSheetsStatus(),
           api.getServerSettings(),
         ]);
         setUsers(uRes.users);
         setCurrentAdmin(aRes.currentAdmin);
         setAdminsList(aRes.admins);
-        setSheetsStatus(shRes.status);
         if (!serverFormDirtyRef.current) {
           setServerName(sRes.serverName);
           setDisplayIp(sRes.displayIp);
@@ -232,8 +274,17 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
           setMaxPlayers(sRes.maxPlayers);
         }
         if (aRes.currentAdmin.isSuperAdmin) {
-          const lRes = await api.getAdminLogs();
+          const [lRes, reqRes, shRes] = await Promise.all([
+            api.getAdminLogs(),
+            api.getAdminAuthRequests(),
+            api.getSheetsStatus(),
+          ]);
           setAdminLogs(lRes.logs);
+          setAuthRequests(reqRes.requests);
+          setSheetsStatus(shRes.status);
+        } else {
+          setSheetsStatus(null);
+          setAppsScriptCode('');
         }
       } catch {
         // Keep current view stable if transient network issue occurs
@@ -248,15 +299,90 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
   const handleStaffAuth = async (e: FormEvent) => {
     e.preventDefault();
     setAuthError('');
+    setReqAccessError('');
+    setReqAccessMsg('');
     try {
       const res = await api.loginStaff(loginAdminId, loginPassword);
       setStaffToken(res.token);
       setCurrentAdmin(res.admin);
       setAuthed(true);
+      setShowRequestAccess(false);
+      setHasPendingAuthRequest(false);
+      setReqAccessReason('');
       setLoginPassword('');
       await loadStaffData();
     } catch (err) {
+      if (err instanceof ApiError && err.data?.needsAuthorization) {
+        setShowRequestAccess(true);
+        const alreadyPending = Boolean(err.data?.hasPendingRequest);
+        setHasPendingAuthRequest(alreadyPending);
+        if (alreadyPending) {
+          setReqAccessMsg('Your authorization request is already pending review from Head Admin (Rahin).');
+        }
+      }
       setAuthError(err instanceof Error ? err.message : 'Authorization failed.');
+    }
+  };
+
+  const handleSubmitAuthRequest = async (e: FormEvent) => {
+    e.preventDefault();
+    setReqAccessError('');
+    setReqAccessMsg('');
+    if (!loginAdminId.trim() || !loginPassword) {
+      setReqAccessError('Enter your Admin ID and password above before sending an authorization request.');
+      return;
+    }
+    setReqAccessSending(true);
+    try {
+      const res = await api.submitAdminAuthRequest({
+        adminId: loginAdminId.trim(),
+        password: loginPassword,
+        reason: reqAccessReason.trim(),
+      });
+      setHasPendingAuthRequest(true);
+      setAuthError('');
+      setReqAccessMsg(
+        res.alreadyPending
+          ? 'Updated your pending authorization request for Head Admin (Rahin).'
+          : 'Authorization request sent to Head Admin (Rahin). You can sign in once Rahin approves it.'
+      );
+    } catch (err) {
+      setReqAccessError(err instanceof Error ? err.message : 'Could not submit authorization request.');
+    } finally {
+      setReqAccessSending(false);
+    }
+  };
+
+  const handleReviewAuthRequest = async (
+    requestId: string,
+    adminIdLabel: string,
+    action: 'approve' | 'deny' | 'revoke',
+    resetIps = false
+  ) => {
+    setActionMsg('');
+    setReviewingReqId(requestId);
+    try {
+      const res = await api.reviewAdminAuthRequest(requestId, { action, resetIps });
+      setAuthRequests(res.requests);
+      const aRes = await api.getStaffAdmins();
+      setCurrentAdmin(aRes.currentAdmin);
+      setAdminsList(aRes.admins);
+      await refreshAdminLogs();
+      if (action === 'approve') {
+        setActionMsg(
+          resetIps
+            ? `Authorized "${adminIdLabel}" and cleared their saved IPs.`
+            : `Authorized "${adminIdLabel}" to sign in to the Staff Console.`
+        );
+      } else if (action === 'deny') {
+        setActionMsg(`Denied authorization request for "${adminIdLabel}".`);
+      } else {
+        setActionMsg(`Revoked Staff Console authorization for "${adminIdLabel}".`);
+      }
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : 'Unable to update authorization request.');
+    } finally {
+      setReviewingReqId(null);
     }
   };
 
@@ -266,6 +392,9 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
     setCurrentAdmin(null);
     setAdminsList([]);
     setAdminLogs([]);
+    setAuthRequests([]);
+    setSheetsStatus(null);
+    setAppsScriptCode('');
     setTab('applications');
     setLoginPassword('');
     setActionMsg('');
@@ -717,9 +846,16 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
       setMaxPlayers(fresh.maxPlayers);
       serverFormDirtyRef.current = false;
       onRefreshAll();
-      void loadSheetsStatus();
+      if (currentAdmin?.isSuperAdmin) {
+        void loadSheetsStatus();
+      }
       if (saveRes.sheetsSynced === false) {
-        const warn = `Saved locally, but Google Sheets sync failed: ${saveRes.sheetsError || 'Check Sheets Backend.'}`;
+        const warn = `Saved locally, but Google Sheets sync failed: ${
+          saveRes.sheetsError ||
+          (currentAdmin?.isSuperAdmin
+            ? 'Check Sheets Backend.'
+            : 'Ask Head Admin (Rahin) to check the Sheets connection.')
+        }`;
         setServerError(warn);
         setActionMsg(warn);
       } else {
@@ -867,6 +1003,9 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
     );
   }
 
+  const pendingAuthRequests = authRequests.filter((r) => r.status === 'pending');
+  const reviewedAuthRequests = authRequests.filter((r) => r.status !== 'pending');
+
   if (!authed) {
     return (
       <div className="mx-auto max-w-md px-6 py-14">
@@ -880,8 +1019,9 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
               Admin Login
             </h1>
             <p className="mt-1.5 text-sm text-[#9ea6af]">
-              Sign in with your Admin ID and password. Your first login IP is saved on your admin
-              profile (up to 2 authorized IPs).
+              Head Admin (<span className="font-mono text-[#d6dce2]">Rahin</span>) signs in
+              directly. Other admins require approval from{' '}
+              <span className="font-mono text-[#d6dce2]">Rahin</span> (up to 2 saved IPs).
             </p>
           </div>
 
@@ -894,7 +1034,11 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                 type="text"
                 required
                 value={loginAdminId}
-                onChange={(e) => setLoginAdminId(e.target.value)}
+                onChange={(e) => {
+                  setLoginAdminId(e.target.value);
+                  setAuthError('');
+                  setReqAccessError('');
+                }}
                 placeholder="Enter Admin ID"
                 className="w-full rounded-lg border border-white/15 bg-[#0e1114] px-3.5 py-2.5 font-mono text-sm text-[#f0ede6] focus:border-emerald-500 focus:outline-none"
               />
@@ -908,7 +1052,11 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                 type="password"
                 required
                 value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
+                onChange={(e) => {
+                  setLoginPassword(e.target.value);
+                  setAuthError('');
+                  setReqAccessError('');
+                }}
                 placeholder="Enter password"
                 className="w-full rounded-lg border border-white/15 bg-[#0e1114] px-3.5 py-2.5 text-sm text-[#f0ede6] focus:border-emerald-500 focus:outline-none"
               />
@@ -927,6 +1075,82 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
               Sign In to Staff Console
             </button>
           </form>
+
+          {loginAdminId.trim().toLowerCase() !== 'rahin' && (
+            <div className="border-t border-white/10 pt-4 space-y-3">
+              {!showRequestAccess ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowRequestAccess(true);
+                    setReqAccessError('');
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  Need approval? Request authorization from Rahin
+                </button>
+              ) : (
+                <form onSubmit={handleSubmitAuthRequest} className="space-y-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 text-amber-300">
+                      <KeyRound className="h-4 w-4 shrink-0" />
+                      <h2 className="text-xs font-semibold">
+                        Request Authorization from Head Admin (Rahin)
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowRequestAccess(false)}
+                      aria-label="Close authorization request panel"
+                      className="text-[#8a939e] hover:text-[#f0ede6] cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+
+                  <p className="text-xs text-[#b4bcc5]">
+                    Enter your Admin ID and password above, add a short note if needed, and send
+                    your request to <span className="font-mono text-[#f0ede6]">Rahin</span>.
+                  </p>
+
+                  <textarea
+                    rows={2}
+                    maxLength={300}
+                    value={reqAccessReason}
+                    onChange={(e) => setReqAccessReason(e.target.value)}
+                    placeholder="Reason for Staff Console access (optional)"
+                    className="w-full rounded-lg border border-white/15 bg-[#0e1114] px-3 py-2 text-xs text-[#f0ede6] focus:border-emerald-500 focus:outline-none"
+                  />
+
+                  {reqAccessError && (
+                    <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-2.5 text-xs text-red-200">
+                      {reqAccessError}
+                    </div>
+                  )}
+
+                  {reqAccessMsg && (
+                    <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-xs text-emerald-200">
+                      {reqAccessMsg}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={reqAccessSending}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-500 disabled:opacity-60 cursor-pointer"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    {reqAccessSending
+                      ? 'Sending Request...'
+                      : hasPendingAuthRequest
+                        ? 'Update Pending Request'
+                        : 'Send Request to Rahin'}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -970,10 +1194,20 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
               ['all_users', 'All User'],
               ['email', 'Email Users'],
               ['hiring_admin', 'Hiring Admin'],
-              ...(currentAdmin?.isSuperAdmin ? ([['logs', 'Logs']] as const) : []),
+              ...(currentAdmin?.isSuperAdmin
+                ? ([
+                    [
+                      'auth_requests',
+                      pendingAuthRequests.length > 0
+                        ? `Auth Requests (${pendingAuthRequests.length})`
+                        : 'Auth Requests',
+                    ],
+                    ['logs', 'Logs'],
+                  ] as const)
+                : []),
               ['announcements', 'Announcements'],
               ['server', 'Live Server Ping'],
-              ['sheets', 'Sheets Backend'],
+              ...(currentAdmin?.isSuperAdmin ? ([['sheets', 'Sheets Backend']] as const) : []),
             ] as const
           ).map(([id, label]) => (
             <button
@@ -981,6 +1215,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
               type="button"
               onClick={() => {
                 setTab(id);
+                if (id === 'auth_requests') refreshAuthRequests();
                 if (id === 'logs') refreshAdminLogs();
                 if (id === 'sheets') loadSheetsStatus();
                 if (id === 'server' && !serverFormDirtyRef.current) {
@@ -1003,7 +1238,11 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                 }
               }}
               className={`rounded-md px-3 py-1.5 text-xs font-medium cursor-pointer whitespace-nowrap shrink-0 ${
-                tab === id ? 'bg-emerald-600 text-white' : 'text-[#a1a8b0] hover:text-[#f0ede6]'
+                tab === id
+                  ? 'bg-emerald-600 text-white'
+                  : id === 'auth_requests' && pendingAuthRequests.length > 0
+                    ? 'text-amber-300 hover:text-amber-200'
+                    : 'text-[#a1a8b0] hover:text-[#f0ede6]'
               }`}
             >
               {label}
@@ -2521,6 +2760,196 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
         </div>
       )}
 
+      {tab === 'auth_requests' && currentAdmin?.isSuperAdmin && (
+        <div className="space-y-6">
+          <div className="rounded-xl border border-white/10 bg-[#13171a] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 text-emerald-400">
+                <KeyRound className="h-4 w-4" />
+                <span className="text-xs font-semibold uppercase tracking-wide">
+                  Head Admin Access Control
+                </span>
+              </div>
+              <h2 className="mt-1 font-display text-lg font-semibold text-[#f0ede6]">
+                Admin Authorization Requests
+              </h2>
+              <p className="mt-1 text-xs text-[#939ca6]">
+                Only <span className="font-mono text-[#d6dce2]">Rahin</span> signs in without
+                prior authorization. Approve, deny, or revoke access for all other admin accounts
+                here.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={refreshAuthRequests}
+              disabled={authReqLoading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#15191c] px-3.5 py-2 text-xs font-medium text-[#f0ede6] hover:border-emerald-500/60 whitespace-nowrap shrink-0 self-start sm:self-auto cursor-pointer"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${authReqLoading ? 'animate-spin' : ''}`} />
+              Refresh Requests
+            </button>
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="text-sm font-semibold text-[#f0ede6] flex items-center gap-2">
+              <Clock className="h-4 w-4 text-amber-400" />
+              Pending Requests ({pendingAuthRequests.length})
+            </h3>
+
+            {pendingAuthRequests.length === 0 ? (
+              <div className="rounded-xl border border-white/10 bg-[#13171a] p-8 text-center text-sm text-[#939ca6]">
+                No pending admin authorization requests right now.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {pendingAuthRequests.map((reqItem) => {
+                  const busy = reviewingReqId === reqItem.id;
+                  return (
+                    <div
+                      key={reqItem.id}
+                      className="rounded-xl border border-amber-500/30 bg-[#13171a] p-5 space-y-3"
+                    >
+                      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <span className="font-mono text-sm font-semibold text-emerald-400">
+                              {reqItem.adminId}
+                            </span>
+                            <span className="text-sm font-medium text-[#f0ede6]">
+                              {reqItem.username}
+                            </span>
+                            <span className="text-xs font-medium text-amber-300">
+                              Pending Approval
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#939ca6]">
+                            {reqItem.email} · Request IP:{' '}
+                            <span className="font-mono text-[#cbd5e1]">{reqItem.ipAddress}</span> ·{' '}
+                            {new Date(reqItem.requestedAt).toLocaleString()}
+                          </p>
+                          <p className="text-xs text-[#d6dce2] pt-1">
+                            Reason: {reqItem.reason || 'Requesting Staff Console access.'}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              handleReviewAuthRequest(reqItem.id, reqItem.adminId, 'approve', false)
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              handleReviewAuthRequest(reqItem.id, reqItem.adminId, 'approve', true)
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 px-3.5 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            Approve &amp; Reset IPs
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              handleReviewAuthRequest(reqItem.id, reqItem.adminId, 'deny', false)
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 px-3.5 py-2 text-xs font-semibold text-red-300 hover:bg-red-500/10 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                            Deny
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="text-sm font-semibold text-[#f0ede6]">
+              Authorization History ({reviewedAuthRequests.length})
+            </h3>
+
+            {reviewedAuthRequests.length === 0 ? (
+              <div className="rounded-xl border border-white/10 bg-[#13171a] p-8 text-center text-sm text-[#939ca6]">
+                No reviewed authorization requests yet.
+              </div>
+            ) : (
+              <div className="divide-y divide-white/10 rounded-xl border border-white/10 bg-[#13171a]">
+                {reviewedAuthRequests.map((reqItem) => {
+                  const busy = reviewingReqId === reqItem.id;
+                  const statusColor =
+                    reqItem.status === 'approved'
+                      ? 'text-emerald-400'
+                      : reqItem.status === 'revoked'
+                        ? 'text-amber-300'
+                        : 'text-red-400';
+                  return (
+                    <div
+                      key={reqItem.id}
+                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                          <span className="font-mono font-semibold text-[#f0ede6]">
+                            {reqItem.adminId}
+                          </span>
+                          <span className="text-[#9ea6af]">{reqItem.username}</span>
+                          <span className={`font-semibold uppercase ${statusColor}`}>
+                            {reqItem.status}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#8a939e]">
+                          {reqItem.email} · IP: <span className="font-mono">{reqItem.ipAddress}</span>
+                          {reqItem.reviewedAt
+                            ? ` · Reviewed ${new Date(reqItem.reviewedAt).toLocaleString()} by ${reqItem.reviewedBy || 'Rahin'}`
+                            : ''}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {reqItem.status === 'approved' ? (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              handleReviewAuthRequest(reqItem.id, reqItem.adminId, 'revoke', false)
+                            }
+                            className="rounded-lg border border-red-500/40 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-500/10 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            Revoke Access
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              handleReviewAuthRequest(reqItem.id, reqItem.adminId, 'approve', true)
+                            }
+                            className="rounded-lg border border-emerald-500/40 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            Re-Approve
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {tab === 'logs' && currentAdmin?.isSuperAdmin && (
         <div className="space-y-5">
           <div className="rounded-xl border border-white/10 bg-[#13171a] p-5 space-y-4">
@@ -2765,7 +3194,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
         </form>
       )}
 
-      {tab === 'sheets' && (
+      {tab === 'sheets' && currentAdmin?.isSuperAdmin && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-7 rounded-xl border border-white/10 bg-[#13171a] p-6 space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b border-white/10 pb-4">

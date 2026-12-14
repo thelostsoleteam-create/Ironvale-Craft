@@ -1,4 +1,5 @@
 import type {
+  AdminAuthRequest,
   AdminLogRecord,
   Announcement,
   ForumPost,
@@ -10,9 +11,21 @@ import type {
   UserProfile,
 } from './types';
 
-// Tokens are stored strictly in JS memory rather than localStorage/sessionStorage
+const STAFF_TOKEN_KEY = 'ironvale_staff_token';
+
+function readStoredStaffToken(): string | null {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      return window.sessionStorage.getItem(STAFF_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage restriction
+  }
+  return null;
+}
+
 let userBearerToken: string | null = null;
-let staffBearerToken: string | null = null;
+let staffBearerToken: string | null = readStoredStaffToken();
 
 export function setUserToken(token: string | null): void {
   userBearerToken = token;
@@ -24,10 +37,31 @@ export function getUserToken(): string | null {
 
 export function setStaffToken(token: string | null): void {
   staffBearerToken = token;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      if (token) {
+        window.sessionStorage.setItem(STAFF_TOKEN_KEY, token);
+      } else {
+        window.sessionStorage.removeItem(STAFF_TOKEN_KEY);
+      }
+    }
+  } catch {
+    // Ignore storage restriction
+  }
 }
 
 export function getStaffToken(): string | null {
   return staffBearerToken;
+}
+
+export class ApiError extends Error {
+  status: number;
+  data: Record<string, unknown>;
+  constructor(message: string, status: number, data: Record<string, unknown> = {}) {
+    super(message);
+    this.status = status;
+    this.data = data;
+  }
 }
 
 async function requestJson<T>(
@@ -45,19 +79,23 @@ async function requestJson<T>(
 
   const res = await fetch(url, { ...options, headers });
   const text = await res.text();
-  let data: (T & { error?: string }) | null = null;
+  let data: (T & Record<string, unknown> & { error?: string }) | null = null;
   if (text) {
     try {
-      data = JSON.parse(text) as T & { error?: string };
+      data = JSON.parse(text) as T & Record<string, unknown> & { error?: string };
     } catch {
       data = null;
     }
   }
   if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
+    throw new ApiError(
+      data?.error || `Request failed (${res.status})`,
+      res.status,
+      (data || {}) as Record<string, unknown>
+    );
   }
   if (!data || typeof data !== 'object') {
-    throw new Error('Server returned an unexpected response format.');
+    throw new ApiError('Server returned an unexpected response format.', res.status);
   }
   return data;
 }
@@ -205,6 +243,25 @@ export const api = {
 
   getAdminLogs: () =>
     requestJson<{ logs: AdminLogRecord[] }>('/api/staff/logs', {}, staffBearerToken),
+
+  submitAdminAuthRequest: (payload: { adminId: string; password: string; reason?: string }) =>
+    requestJson<{ ok: boolean; alreadyPending?: boolean; request: AdminAuthRequest }>(
+      '/api/staff/auth-requests',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+
+  getAdminAuthRequests: () =>
+    requestJson<{ requests: AdminAuthRequest[] }>('/api/staff/auth-requests', {}, staffBearerToken),
+
+  reviewAdminAuthRequest: (
+    id: string,
+    payload: { action: 'approve' | 'deny' | 'revoke'; resetIps?: boolean }
+  ) =>
+    requestJson<{ ok: boolean; requests: AdminAuthRequest[] }>(
+      `/api/staff/auth-requests/${encodeURIComponent(id)}`,
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      staffBearerToken
+    ),
 
   getStaffUsers: () =>
     requestJson<{ users: StaffUserRecord[] }>('/api/staff/users', {}, staffBearerToken),

@@ -135,6 +135,20 @@ export interface AdminLogRecord {
   createdAt: string;
 }
 
+export interface AdminAuthRequest {
+  id: string;
+  adminPk: number;
+  adminId: string;
+  username: string;
+  email: string;
+  ipAddress: string;
+  reason: string;
+  status: 'pending' | 'approved' | 'denied' | 'revoked';
+  requestedAt: string;
+  reviewedAt: string;
+  reviewedBy: string;
+}
+
 export interface SheetsBackendStatus {
   configured: boolean;
   source: 'env' | 'settings' | 'default' | 'none';
