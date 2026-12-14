@@ -85,15 +85,22 @@ function isAuthorized(secretProvided) {
   return diff === 0;
 }
 
-function ensureSheet(ss, tableName) {
+function getSheetMap(ss) {
+  var map = {};
+  var all = ss.getSheets();
+  for (var i = 0; i < all.length; i++) {
+    map[all[i].getName()] = all[i];
+  }
+  return map;
+}
+
+function ensureSheet(ss, tableName, sheetMap) {
   var headers = SHEET_SCHEMAS[tableName];
   if (!headers) throw new Error('Unknown sheet table: ' + tableName);
-  var sheet = ss.getSheetByName(tableName);
+  var sheet = sheetMap ? sheetMap[tableName] : ss.getSheetByName(tableName);
   if (!sheet) {
     sheet = ss.insertSheet(tableName);
-  }
-  var lastCol = sheet.getLastColumn();
-  if (sheet.getLastRow() === 0 || lastCol < headers.length) {
+    if (sheetMap) sheetMap[tableName] = sheet;
     var headerRange = sheet.getRange(1, 1, 1, headers.length);
     headerRange.setValues([headers]);
     headerRange.setFontWeight('bold');
@@ -104,18 +111,19 @@ function ensureSheet(ss, tableName) {
   return sheet;
 }
 
-function setupDatabase() {
+function setupDatabase(sheetMap) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var map = sheetMap || getSheetMap(ss);
   var names = Object.keys(SHEET_SCHEMAS);
   for (var i = 0; i < names.length; i++) {
-    ensureSheet(ss, names[i]);
+    ensureSheet(ss, names[i], map);
   }
-  return ss;
+  return { ss: ss, map: map };
 }
 
-function readTableObjects(ss, tableName) {
+function readTableObjects(ss, tableName, sheetMap) {
   var headers = SHEET_SCHEMAS[tableName];
-  var sheet = ensureSheet(ss, tableName);
+  var sheet = ensureSheet(ss, tableName, sheetMap);
   var lastRow = sheet.getLastRow();
   if (lastRow <= 1) return [];
 
@@ -144,9 +152,9 @@ function readTableObjects(ss, tableName) {
   return rows;
 }
 
-function writeTableObjects(ss, tableName, objects) {
+function writeTableObjects(ss, tableName, objects, sheetMap) {
   var headers = SHEET_SCHEMAS[tableName];
-  var sheet = ensureSheet(ss, tableName);
+  var sheet = ensureSheet(ss, tableName, sheetMap);
   var existingRows = sheet.getLastRow();
   if (existingRows > 1) {
     sheet.getRange(2, 1, existingRows - 1, headers.length).clearContent();
@@ -175,9 +183,11 @@ function writeTableObjects(ss, tableName, objects) {
   sheet.getRange(2, 1, matrix.length, headers.length).setValues(matrix);
 }
 
-function readAllWithBlobs(ss) {
+function readAllWithBlobs(ss, sheetMap) {
   var tables = {};
-  var blobRows = readTableObjects(ss, 'media_chunks');
+  var counts = {};
+  var blobRows = readTableObjects(ss, 'media_chunks', sheetMap);
+  counts.media_chunks = blobRows.length;
   var blobMap = {};
 
   blobRows.sort(function (a, b) {
@@ -193,7 +203,7 @@ function readAllWithBlobs(ss) {
   for (var t = 0; t < names.length; t++) {
     var tableName = names[t];
     if (tableName === 'media_chunks') continue;
-    var rows = readTableObjects(ss, tableName);
+    var rows = readTableObjects(ss, tableName, sheetMap);
     for (var r = 0; r < rows.length; r++) {
       var row = rows[r];
       var keys = Object.keys(row);
@@ -209,17 +219,18 @@ function readAllWithBlobs(ss) {
       }
     }
     tables[tableName] = rows;
+    counts[tableName] = rows.length;
   }
 
-  return tables;
+  return { tables: tables, counts: counts };
 }
 
-function appendMediaBlobs(ss, newBlobs) {
+function appendMediaBlobs(ss, newBlobs, sheetMap) {
   if (!newBlobs || typeof newBlobs !== 'object') return;
   var blobIds = Object.keys(newBlobs);
   if (blobIds.length === 0) return;
 
-  var existingRows = readTableObjects(ss, 'media_chunks');
+  var existingRows = readTableObjects(ss, 'media_chunks', sheetMap);
   var existingSet = {};
   for (var i = 0; i < existingRows.length; i++) {
     if (existingRows[i].blob_id) {
@@ -227,7 +238,7 @@ function appendMediaBlobs(ss, newBlobs) {
     }
   }
 
-  var sheet = ensureSheet(ss, 'media_chunks');
+  var sheet = ensureSheet(ss, 'media_chunks', sheetMap);
   var rowsToAppend = [];
   for (var b = 0; b < blobIds.length; b++) {
     var id = blobIds[b];
@@ -247,12 +258,12 @@ function appendMediaBlobs(ss, newBlobs) {
   }
 }
 
-function getCounts(ss) {
+function getCounts(ss, sheetMap) {
   var counts = {};
   var names = Object.keys(SHEET_SCHEMAS);
   for (var i = 0; i < names.length; i++) {
     var name = names[i];
-    var sheet = ensureSheet(ss, name);
+    var sheet = ensureSheet(ss, name, sheetMap);
     counts[name] = Math.max(0, sheet.getLastRow() - 1);
   }
   return counts;
@@ -265,15 +276,18 @@ function doGet(e) {
       return jsonResponse({ ok: false, error: 'Unauthorized Apps Script secret.' });
     }
     var action = params.action || 'ping';
-    var ss = setupDatabase();
+    var dbCtx = setupDatabase();
+    var ss = dbCtx.ss;
+    var map = dbCtx.map;
 
     if (action === 'pullAll') {
+      var allData = readAllWithBlobs(ss, map);
       return jsonResponse({
         ok: true,
         spreadsheetName: ss.getName(),
         spreadsheetUrl: ss.getUrl(),
-        tables: readAllWithBlobs(ss),
-        counts: getCounts(ss),
+        tables: allData.tables,
+        counts: allData.counts,
         syncedAt: new Date().toISOString()
       });
     }
@@ -283,7 +297,7 @@ function doGet(e) {
       service: 'Ironvale Craft Google Sheets Server',
       spreadsheetName: ss.getName(),
       spreadsheetUrl: ss.getUrl(),
-      counts: getCounts(ss),
+      counts: getCounts(ss, map),
       timestamp: new Date().toISOString()
     });
   } catch (err) {
@@ -303,52 +317,55 @@ function doPost(e) {
     }
 
     var action = body.action || 'ping';
-    var ss = setupDatabase();
+    var dbCtx = setupDatabase();
+    var ss = dbCtx.ss;
+    var map = dbCtx.map;
 
     if (action === 'ping') {
       return jsonResponse({
         ok: true,
         spreadsheetName: ss.getName(),
         spreadsheetUrl: ss.getUrl(),
-        counts: getCounts(ss),
+        counts: getCounts(ss, map),
         timestamp: new Date().toISOString()
       });
     }
 
     if (action === 'pullAll') {
+      var allData = readAllWithBlobs(ss, map);
       return jsonResponse({
         ok: true,
         spreadsheetName: ss.getName(),
         spreadsheetUrl: ss.getUrl(),
-        tables: readAllWithBlobs(ss),
-        counts: getCounts(ss),
+        tables: allData.tables,
+        counts: allData.counts,
         syncedAt: new Date().toISOString()
       });
     }
 
     if (action === 'syncTables') {
       if (body.blobs) {
-        appendMediaBlobs(ss, body.blobs);
+        appendMediaBlobs(ss, body.blobs, map);
       }
       var incomingTables = body.tables || {};
       var tableNames = Object.keys(incomingTables);
       for (var i = 0; i < tableNames.length; i++) {
         var tableName = tableNames[i];
         if (!SHEET_SCHEMAS[tableName] || tableName === 'media_chunks') continue;
-        writeTableObjects(ss, tableName, incomingTables[tableName]);
+        writeTableObjects(ss, tableName, incomingTables[tableName], map);
       }
       SpreadsheetApp.flush();
       return jsonResponse({
         ok: true,
         spreadsheetName: ss.getName(),
         spreadsheetUrl: ss.getUrl(),
-        counts: getCounts(ss),
+        counts: getCounts(ss, map),
         syncedAt: new Date().toISOString()
       });
     }
 
     if (action === 'seedIfEmpty') {
-      var counts = getCounts(ss);
+      var counts = getCounts(ss, map);
       var hasExistingData =
         (counts.users || 0) > 0 ||
         (counts.admins || 0) > 0 ||
@@ -356,31 +373,32 @@ function doPost(e) {
         (counts.forum_posts || 0) > 0;
 
       if (hasExistingData) {
+        var loaded = readAllWithBlobs(ss, map);
         return jsonResponse({
           ok: true,
           seeded: false,
-          tables: readAllWithBlobs(ss),
-          counts: counts,
+          tables: loaded.tables,
+          counts: loaded.counts,
           spreadsheetName: ss.getName(),
           spreadsheetUrl: ss.getUrl()
         });
       }
 
       if (body.blobs) {
-        appendMediaBlobs(ss, body.blobs);
+        appendMediaBlobs(ss, body.blobs, map);
       }
       var seedTables = body.tables || {};
       var seedKeys = Object.keys(seedTables);
       for (var s = 0; s < seedKeys.length; s++) {
         var key = seedKeys[s];
         if (!SHEET_SCHEMAS[key] || key === 'media_chunks') continue;
-        writeTableObjects(ss, key, seedTables[key]);
+        writeTableObjects(ss, key, seedTables[key], map);
       }
       SpreadsheetApp.flush();
       return jsonResponse({
         ok: true,
         seeded: true,
-        counts: getCounts(ss),
+        counts: getCounts(ss, map),
         spreadsheetName: ss.getName(),
         spreadsheetUrl: ss.getUrl()
       });

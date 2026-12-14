@@ -13,7 +13,7 @@ import {
   verifyToken,
   type TokenPayload,
 } from './server/auth.ts';
-import { db, getSetting, setSetting } from './server/db.ts';
+import { db, getSetting, initDatabase, setSetting } from './server/db.ts';
 import { isAllowedPublicHost, pingMinecraftServer, type MinecraftServerStatus } from './server/minecraftPing.ts';
 import {
   disconnectSheetsConfiguration,
@@ -256,6 +256,7 @@ export async function getApiApp(): Promise<Express> {
 }
 
 async function createApiApp(): Promise<Express> {
+  await initDatabase();
   await ensureSheetsBackendReady();
 
   const app = express();
@@ -270,9 +271,15 @@ async function createApiApp(): Promise<Express> {
 
   app.use('/api', async (req: Request, res: Response, next: NextFunction) => {
     try {
+      await initDatabase();
       await ensureSheetsBackendReady();
-      if (IS_SERVERLESS && !req.path.startsWith('/staff/sheets/')) {
-        await refreshSheetsIfStale(15_000);
+      if (
+        IS_SERVERLESS &&
+        req.method === 'GET' &&
+        !req.path.startsWith('/staff/sheets/') &&
+        req.path !== '/server-status'
+      ) {
+        await refreshSheetsIfStale(45_000);
       }
 
       if (IS_SERVERLESS) {

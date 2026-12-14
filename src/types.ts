@@ -137,7 +137,7 @@ export interface AdminLogRecord {
 
 export interface SheetsBackendStatus {
   configured: boolean;
-  source: 'env' | 'settings' | 'none';
+  source: 'env' | 'settings' | 'default' | 'none';
   isServerless?: boolean;
   scriptUrlMasked: string;
   hasSecret: boolean;

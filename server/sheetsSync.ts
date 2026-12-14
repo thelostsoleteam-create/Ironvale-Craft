@@ -132,8 +132,10 @@ export const IS_SERVERLESS = Boolean(
   process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY
 );
 
-const LOCAL_ONLY_SETTINGS = new Set(['sheets_webhook_url', 'sheets_api_secret']);
+const LOCAL_ONLY_SETTINGS = new Set(['sheets_webhook_url', 'sheets_api_secret', 'sheets_disconnected']);
 const ALLOWED_APPS_SCRIPT_HOSTS = new Set(['script.google.com', 'script.googleusercontent.com']);
+const DEFAULT_SHEETS_WEBHOOK_URL =
+  'https://script.google.com/macros/s/AKfycbytj7iEv5v4xOdne-gZzVRxFsQtjQl5SoecCmAZ9GBXpkqsH5FVRVgq_DmTX7ip0DbH/exec';
 const MAX_DIRECT_CELL_LEN = 40_000;
 
 const uploadedBlobIds = new Set<string>();
@@ -141,6 +143,7 @@ const dirtyTables = new Set<SyncTableName>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let syncQueue: Promise<void> = Promise.resolve();
 let initPromise: Promise<void> | null = null;
+let refreshPromise: Promise<void> | null = null;
 let lastPulledAtMs = 0;
 
 interface SyncRuntimeStatus {
@@ -177,7 +180,11 @@ export function validateAppsScriptUrl(rawUrl: string): string | null {
   }
 }
 
-function getActiveAppsScriptCredentials(): { url: string; secret: string; source: 'env' | 'settings' | 'none' } {
+function getActiveAppsScriptCredentials(): {
+  url: string;
+  secret: string;
+  source: 'env' | 'settings' | 'default' | 'none';
+} {
   const envUrl = validateAppsScriptUrl(process.env.GOOGLE_APPS_SCRIPT_URL || '');
   const envSecret = (process.env.GOOGLE_APPS_SCRIPT_SECRET || '').trim();
   if (envUrl) {
@@ -187,6 +194,12 @@ function getActiveAppsScriptCredentials(): { url: string; secret: string; source
   const savedSecret = getSetting('sheets_api_secret', '').trim();
   if (savedUrl) {
     return { url: savedUrl, secret: savedSecret, source: 'settings' };
+  }
+  if (getSetting('sheets_disconnected', '') !== 'true') {
+    const defaultUrl = validateAppsScriptUrl(DEFAULT_SHEETS_WEBHOOK_URL);
+    if (defaultUrl) {
+      return { url: defaultUrl, secret: envSecret, source: 'default' };
+    }
   }
   return { url: '', secret: '', source: 'none' };
 }
@@ -308,6 +321,7 @@ function hydrateLocalDatabaseFromTables(incoming: Record<string, unknown>): void
       const localCreds = {
         url: getSetting('sheets_webhook_url', ''),
         secret: getSetting('sheets_api_secret', ''),
+        disconnected: getSetting('sheets_disconnected', ''),
       };
 
       for (const table of SYNC_TABLES) {
@@ -317,7 +331,9 @@ function hydrateLocalDatabaseFromTables(incoming: Record<string, unknown>): void
           : [];
 
         if (table === 'server_settings') {
-          rawDb.prepare("DELETE FROM server_settings WHERE key NOT IN ('sheets_webhook_url', 'sheets_api_secret')").run();
+          rawDb
+            .prepare("DELETE FROM server_settings WHERE key NOT IN ('sheets_webhook_url', 'sheets_api_secret', 'sheets_disconnected')")
+            .run();
         } else {
           rawDb.prepare(`DELETE FROM ${table}`).run();
         }
@@ -345,9 +361,13 @@ function hydrateLocalDatabaseFromTables(incoming: Record<string, unknown>): void
 
         if (AUTO_INC_TABLES.has(table)) {
           const maxRow = rawDb.prepare(`SELECT COALESCE(MAX(id), 0) AS m FROM ${table}`).get() as { m: number };
-          rawDb.prepare("DELETE FROM sqlite_sequence WHERE name = ?").run(table);
-          if (maxRow.m > 0) {
-            rawDb.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)").run(table, maxRow.m);
+          try {
+            rawDb.prepare('DELETE FROM sqlite_sequence WHERE name = ?').run(table);
+            if (maxRow.m > 0) {
+              rawDb.prepare('INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)').run(table, maxRow.m);
+            }
+          } catch {
+            // sqlite_sequence may not exist if no autoincrement inserts occurred yet
           }
         }
       }
@@ -357,6 +377,9 @@ function hydrateLocalDatabaseFromTables(incoming: Record<string, unknown>): void
       }
       if (localCreds.secret) {
         setSetting('sheets_api_secret', localCreds.secret);
+      }
+      if (localCreds.disconnected) {
+        setSetting('sheets_disconnected', localCreds.disconnected);
       }
 
       rawDb.exec('COMMIT;');
@@ -454,16 +477,26 @@ export async function initSheetsBackend(): Promise<void> {
 
   await enqueueSyncTask(async () => {
     try {
-      const { tables, blobs } = readTableSnapshot(SYNC_TABLES);
-      const res = await callAppsScript(url, secret, {
-        action: 'seedIfEmpty',
-        tables,
-        blobs,
-      });
+      let res = await callAppsScript(url, secret, { action: 'pullAll' });
+      const incoming = (res.tables && typeof res.tables === 'object' ? res.tables : {}) as Record<
+        string,
+        unknown[]
+      >;
+      const hasSheetData =
+        (Array.isArray(incoming.users) && incoming.users.length > 0) ||
+        (Array.isArray(incoming.admins) && incoming.admins.length > 0) ||
+        (Array.isArray(incoming.announcements) && incoming.announcements.length > 0) ||
+        (Array.isArray(incoming.forum_posts) && incoming.forum_posts.length > 0);
 
-      if (res.seeded === false && res.tables && typeof res.tables === 'object') {
-        hydrateLocalDatabaseFromTables(res.tables as Record<string, unknown>);
+      if (hasSheetData) {
+        hydrateLocalDatabaseFromTables(incoming);
       } else {
+        const { tables, blobs } = readTableSnapshot(SYNC_TABLES);
+        res = await callAppsScript(url, secret, {
+          action: 'syncTables',
+          tables,
+          blobs,
+        });
         for (const blobId of Object.keys(blobs)) {
           uploadedBlobIds.add(blobId);
         }
@@ -498,21 +531,30 @@ export function ensureSheetsBackendReady(): Promise<void> {
   return initPromise;
 }
 
-export async function refreshSheetsIfStale(maxAgeMs = 15_000): Promise<void> {
+export async function refreshSheetsIfStale(maxAgeMs = 45_000): Promise<void> {
   if (!IS_SERVERLESS) return;
   const { url } = getActiveAppsScriptCredentials();
   if (!url || dirtyTables.size > 0) return;
   if (Date.now() - lastPulledAtMs < maxAgeMs) return;
 
-  try {
-    await pullAllFromSheets();
-    lastPulledAtMs = Date.now();
-  } catch (err) {
-    console.warn(
-      '[SheetsSync] Background refresh skipped:',
-      err instanceof Error ? err.message : 'Unknown error'
-    );
+  if (!refreshPromise) {
+    refreshPromise = pullAllFromSheets()
+      .then(() => {
+        lastPulledAtMs = Date.now();
+      })
+      .catch((err) => {
+        console.warn(
+          '[SheetsSync] Background refresh skipped:',
+          err instanceof Error ? err.message : 'Unknown error'
+        );
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
   }
+
+  // Never let warm refresh block a Serverless HTTP response into a timeout
+  await Promise.race([refreshPromise, new Promise((resolve) => setTimeout(resolve, 2500))]);
 }
 
 export async function testSheetsConnection(customUrl?: string, customSecret?: string) {
@@ -628,6 +670,7 @@ export async function saveSheetsConfiguration(rawUrl: string, rawSecret?: string
   setSuppressMutations(true);
   try {
     setSetting('sheets_webhook_url', validatedUrl);
+    setSetting('sheets_disconnected', 'false');
     if (rawSecret !== undefined) {
       setSetting('sheets_api_secret', nextSecret);
     }
@@ -651,6 +694,7 @@ export function disconnectSheetsConfiguration(): void {
   try {
     setSetting('sheets_webhook_url', '');
     setSetting('sheets_api_secret', '');
+    setSetting('sheets_disconnected', 'true');
   } finally {
     setSuppressMutations(false);
   }
