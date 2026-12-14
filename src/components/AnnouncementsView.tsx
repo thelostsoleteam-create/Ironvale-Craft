@@ -21,25 +21,25 @@ export function AnnouncementsView({ announcements, loading }: AnnouncementsViewP
   }, [announcements, filter]);
 
   return (
-    <div className="mx-auto max-w-6xl px-6 py-12 space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-white/10 pb-6">
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 md:py-12 space-y-6 md:space-y-8">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 md:gap-6 border-b border-white/10 pb-5 md:pb-6">
         <div>
-          <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-[#f0ede6]">
+          <h1 className="font-display text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight text-[#f0ede6]">
             Server Announcements
           </h1>
-          <p className="mt-2 text-base text-[#9ea6af] max-w-2xl">
+          <p className="mt-2 text-sm sm:text-base text-[#9ea6af] max-w-2xl">
             Official realm changelogs, seasonal launch dates, tournament schedules, and hardware
             maintenance windows.
           </p>
         </div>
 
-        <div className="flex items-center gap-1 rounded-lg bg-[#15191c] p-1 border border-white/10 self-start">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#15191c] p-1 border border-white/10 w-full md:w-auto self-start">
           {CATEGORIES.map((cat) => (
             <button
               key={cat}
               type="button"
               onClick={() => setFilter(cat)}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`rounded-md px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 filter === cat
                   ? 'bg-emerald-600 text-white'
                   : 'text-[#a1a8b0] hover:text-[#f0ede6]'
@@ -123,12 +123,12 @@ export function AnnouncementsView({ announcements, loading }: AnnouncementsViewP
 
       {selected && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-3 sm:p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-labelledby="announcement-modal-title"
         >
-          <div className="max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-white/15 bg-[#13171a]">
+          <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-white/15 bg-[#13171a]">
             <div className="aspect-video w-full overflow-hidden bg-[#1a2024] relative">
               <RealmImage
                 src={selected.image_url}
@@ -139,7 +139,7 @@ export function AnnouncementsView({ announcements, loading }: AnnouncementsViewP
               <button
                 type="button"
                 onClick={() => setSelected(null)}
-                className="absolute top-3 right-3 rounded-lg bg-black/70 p-2 text-white hover:bg-black/90 cursor-pointer"
+                className="absolute top-3 right-3 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg bg-black/70 text-white hover:bg-black/90 cursor-pointer"
                 aria-label="Close announcement"
               >
                 <X className="h-5 w-5" />

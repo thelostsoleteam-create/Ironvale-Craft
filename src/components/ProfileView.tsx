@@ -2,6 +2,7 @@ import { AlertTriangle, Check, CheckCircle2, Copy, Eye, EyeOff, KeyRound, Lock, 
 import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { api } from '../api';
 import { sendEmailViaEmailJs } from '../lib/emailjs';
+import { optimizeImageUpload } from '../lib/imageUpload';
 import type { UserProfile } from '../types';
 import { RealmImage } from './RealmImage';
 
@@ -84,21 +85,20 @@ export function ProfileView({ user, onRefreshProfile, onLogout }: ProfileViewPro
     }
   };
 
-  const handleFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 500_000) {
-      setError('Upload a PNG, JPEG, or WebP image under 500 KB.');
-      return;
+    try {
+      const optimized = await optimizeImageUpload(file, {
+        maxDimension: 512,
+        maxBytes: 450_000,
+      });
+      setProfilePic(optimized);
+      setError('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to process image.');
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setProfilePic(reader.result);
-        setError('');
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleSave = async (e: FormEvent) => {
@@ -263,44 +263,44 @@ export function ProfileView({ user, onRefreshProfile, onLogout }: ProfileViewPro
         : 'text-red-400';
 
   return (
-    <div className="mx-auto max-w-5xl px-6 py-12 space-y-8">
+    <div className="mx-auto max-w-5xl px-4 sm:px-6 py-8 md:py-12 space-y-6 md:space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-6">
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-4 min-w-0">
           <RealmImage
             src={user.profilePic}
             alt={user.nickName}
-            className="h-20 w-20 rounded-xl object-cover border border-white/15"
+            className="h-16 w-16 sm:h-20 sm:w-20 rounded-xl object-cover border border-white/15 shrink-0"
           />
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs text-[#939ca6]">
               <span className={`font-semibold ${statusTextColor}`}>{statusLabel}</span>
               <span aria-hidden="true">·</span>
-              <span className="font-mono">{user.websiteTag}</span>
+              <span className="font-mono break-all">{user.websiteTag}</span>
             </div>
-            <h1 className="mt-1 font-display text-2xl md:text-3xl font-bold text-[#f0ede6]">
+            <h1 className="mt-1 font-display text-2xl md:text-3xl font-bold text-[#f0ede6] break-words">
               {user.nickName}
             </h1>
-            <p className="text-sm text-[#9ea6af]">
+            <p className="text-sm text-[#9ea6af] break-words">
               {user.fullName} · IGN: <span className="font-mono text-[#e5e7eb]">{user.gameUsername}</span>
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 self-start sm:self-auto">
           <button
             type="button"
             onClick={() => {
               setEditing((p) => !p);
               setSavedNotice('');
             }}
-            className="rounded-lg border border-white/15 bg-[#15191c] px-4 py-2 text-sm font-medium text-[#f0ede6] hover:bg-white/5 cursor-pointer"
+            className="min-h-[42px] rounded-lg border border-white/15 bg-[#15191c] px-4 py-2 text-sm font-medium text-[#f0ede6] hover:bg-white/5 whitespace-nowrap cursor-pointer"
           >
             {editing ? 'Cancel Edit' : 'Edit Profile'}
           </button>
           <button
             type="button"
             onClick={onLogout}
-            className="inline-flex items-center gap-2 rounded-lg border border-white/15 px-4 py-2 text-sm font-medium text-[#cbd5e1] hover:bg-white/5 cursor-pointer"
+            className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-white/15 px-4 py-2 text-sm font-medium text-[#cbd5e1] hover:bg-white/5 whitespace-nowrap cursor-pointer"
           >
             <LogOut className="h-4 w-4" />
             Sign Out
@@ -506,39 +506,39 @@ export function ProfileView({ user, onRefreshProfile, onLogout }: ProfileViewPro
           <div className="lg:col-span-7 rounded-xl border border-white/10 bg-[#13171a] p-6 space-y-5">
             <h2 className="font-display text-lg font-semibold text-[#f0ede6]">Player Details</h2>
             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
-              <div>
+              <div className="min-w-0">
                 <dt className="text-xs text-[#8a939e]">Full Name</dt>
-                <dd className="mt-1 font-medium text-[#f0ede6]">{user.fullName}</dd>
+                <dd className="mt-1 font-medium text-[#f0ede6] break-words">{user.fullName}</dd>
               </div>
-              <div>
+              <div className="min-w-0">
                 <dt className="text-xs text-[#8a939e]">Email</dt>
-                <dd className="mt-1 font-medium text-[#f0ede6]">{user.email}</dd>
+                <dd className="mt-1 font-medium text-[#f0ede6] break-all">{user.email}</dd>
               </div>
-              <div>
+              <div className="min-w-0">
                 <dt className="text-xs text-[#8a939e]">Minecraft Username</dt>
-                <dd className="mt-1 font-mono text-[#f0ede6]">{user.gameUsername}</dd>
+                <dd className="mt-1 font-mono text-[#f0ede6] break-all">{user.gameUsername}</dd>
               </div>
-              <div>
+              <div className="min-w-0">
                 <dt className="text-xs text-[#8a939e]">Website Tag</dt>
-                <dd className="mt-1 font-mono text-[#f0ede6]">{user.websiteTag}</dd>
+                <dd className="mt-1 font-mono text-[#f0ede6] break-all">{user.websiteTag}</dd>
               </div>
               <div>
                 <dt className="text-xs text-[#8a939e]">Age</dt>
                 <dd className="mt-1 font-mono tabular-nums text-[#f0ede6]">{user.age}</dd>
               </div>
-              <div>
+              <div className="min-w-0">
                 <dt className="text-xs text-[#8a939e]">Country</dt>
-                <dd className="mt-1 font-medium text-[#f0ede6]">{user.country}</dd>
+                <dd className="mt-1 font-medium text-[#f0ede6] break-words">{user.country}</dd>
               </div>
             </dl>
             <div className="border-t border-white/10 pt-4">
               <h3 className="text-xs text-[#8a939e]">About Me</h3>
-              <p className="mt-1.5 text-sm leading-relaxed text-[#c9cfd6]">{user.aboutMe}</p>
+              <p className="mt-1.5 text-sm leading-relaxed text-[#c9cfd6] break-words">{user.aboutMe}</p>
             </div>
           </div>
 
           <div className="lg:col-span-5 rounded-xl border border-white/10 bg-[#13171a] p-6 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <ShieldCheck className="h-5 w-5 text-emerald-400" />
                 <h2 className="font-display text-lg font-semibold text-[#f0ede6]">
@@ -557,14 +557,14 @@ export function ProfileView({ user, onRefreshProfile, onLogout }: ProfileViewPro
 
             <div className="divide-y divide-white/10 border-t border-white/10">
               {user.ips.map((ip) => (
-                <div key={ip.ip_address} className="py-3 flex items-center justify-between text-xs">
-                  <div>
-                    <p className="font-mono text-[#f0ede6]">{ip.ip_address}</p>
+                <div key={ip.ip_address} className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="font-mono text-[#f0ede6] break-all">{ip.ip_address}</p>
                     <p className="text-[#8a939e]">
                       Last seen {new Date(ip.last_seen_at).toLocaleDateString()}
                     </p>
                   </div>
-                  <span className="font-mono tabular-nums text-[#a1a8b0]">
+                  <span className="font-mono tabular-nums text-[#a1a8b0] shrink-0">
                     {ip.login_count} {ip.login_count === 1 ? 'session' : 'sessions'}
                   </span>
                 </div>

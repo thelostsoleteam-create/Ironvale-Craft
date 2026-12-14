@@ -1,6 +1,7 @@
 import { ArrowLeft, ImagePlus, MessageSquare, Plus, Search, ThumbsUp, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { api } from '../api';
+import { optimizeImageUpload } from '../lib/imageUpload';
 import type { ForumPost, ForumReply, PageView, UserProfile } from '../types';
 import { RealmImage } from './RealmImage';
 
@@ -110,7 +111,7 @@ export function ForumView({
     });
   }, [posts, category, search]);
 
-  const readPhotoFile = (
+  const readPhotoFile = async (
     e: ChangeEvent<HTMLInputElement>,
     onLoad: (dataUrl: string) => void,
     onErr: (msg: string) => void
@@ -118,22 +119,16 @@ export function ForumView({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-      onErr('Photo must be a PNG, JPEG, or WebP image.');
-      return;
+    try {
+      const optimized = await optimizeImageUpload(file, {
+        maxDimension: 1280,
+        maxBytes: 900_000,
+      });
+      onLoad(optimized);
+      onErr('');
+    } catch (err) {
+      onErr(err instanceof Error ? err.message : 'Unable to process photo.');
     }
-    if (file.size > 2_000_000) {
-      onErr('Photo must be smaller than 2 MB.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onLoad(reader.result);
-        onErr('');
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleCreatePost = async (e: FormEvent) => {
@@ -196,11 +191,11 @@ export function ForumView({
 
   if (selectedThreadId !== null) {
     return (
-      <div className="mx-auto max-w-4xl px-6 py-12 space-y-6">
+      <div className="mx-auto max-w-4xl px-4 sm:px-6 py-8 md:py-12 space-y-6">
         <button
           type="button"
           onClick={() => onSelectThread(null)}
-          className="inline-flex items-center gap-2 text-sm font-medium text-[#a1a8b0] hover:text-[#f0ede6] cursor-pointer"
+          className="inline-flex min-h-[40px] items-center gap-2 text-sm font-medium text-[#a1a8b0] hover:text-[#f0ede6] cursor-pointer"
         >
           <ArrowLeft className="h-4 w-4" />
           Back to Community Forum
@@ -214,20 +209,20 @@ export function ForumView({
           </div>
         ) : (
           <div className="space-y-8">
-            <article className="rounded-xl border border-white/10 bg-[#13171a] p-6 md:p-8 space-y-5">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
+            <article className="rounded-xl border border-white/10 bg-[#13171a] p-5 sm:p-6 md:p-8 space-y-5">
+              <div className="flex flex-wrap items-start sm:items-center justify-between gap-3 sm:gap-4">
+                <div className="flex items-center gap-3 min-w-0">
                   <RealmImage
                     src={threadPost.author_avatar}
                     alt={threadPost.author_name}
-                    className="h-10 w-10 rounded-lg object-cover border border-white/10"
+                    className="h-10 w-10 rounded-lg object-cover border border-white/10 shrink-0"
                   />
-                  <div>
-                    <div className="flex items-center gap-2 text-sm">
-                      <span className="font-semibold text-[#f0ede6]">{threadPost.author_name}</span>
-                      <span className="text-[#8a939e]">{threadPost.author_tag}</span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm">
+                      <span className="font-semibold text-[#f0ede6] break-words">{threadPost.author_name}</span>
+                      <span className="text-[#8a939e] break-all">{threadPost.author_tag}</span>
                     </div>
-                    <div className="flex items-center gap-2 text-xs text-[#8a939e]">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#8a939e]">
                       <span className="text-emerald-400">{threadPost.category}</span>
                       <span aria-hidden="true">·</span>
                       <time dateTime={threadPost.created_at}>
@@ -240,15 +235,15 @@ export function ForumView({
                 <button
                   type="button"
                   onClick={() => handleLike(threadPost.id)}
-                  className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#191e22] px-3 py-1.5 text-xs font-medium text-[#e5e7eb] hover:border-emerald-500/50 cursor-pointer"
+                  className="inline-flex min-h-[38px] items-center gap-2 rounded-lg border border-white/15 bg-[#191e22] px-3 py-1.5 text-xs font-medium text-[#e5e7eb] hover:border-emerald-500/50 shrink-0 cursor-pointer"
                 >
                   <ThumbsUp className="h-3.5 w-3.5 text-emerald-400" />
                   <span className="font-mono tabular-nums">{threadPost.likes_count}</span>
                 </button>
               </div>
 
-              <h1 className="font-display text-2xl font-bold text-[#f0ede6]">{threadPost.title}</h1>
-              <p className="text-sm leading-relaxed text-[#c9cfd6] whitespace-pre-line">
+              <h1 className="font-display text-xl sm:text-2xl font-bold text-[#f0ede6] break-words">{threadPost.title}</h1>
+              <p className="text-sm leading-relaxed text-[#c9cfd6] whitespace-pre-line break-words">
                 {threadPost.content}
               </p>
 
@@ -277,27 +272,27 @@ export function ForumView({
               ) : (
                 <div className="divide-y divide-white/10 rounded-xl border border-white/10 bg-[#13171a]">
                   {replies.map((reply) => (
-                    <div key={reply.id} className="p-5 space-y-2.5">
-                      <div className="flex items-center gap-3">
+                    <div key={reply.id} className="p-4 sm:p-5 space-y-2.5">
+                      <div className="flex items-center gap-3 min-w-0">
                         <RealmImage
                           src={reply.author_avatar}
                           alt={reply.author_name}
-                          className="h-8 w-8 rounded-lg object-cover border border-white/10"
+                          className="h-8 w-8 rounded-lg object-cover border border-white/10 shrink-0"
                         />
-                        <div className="flex items-center gap-2 text-xs text-[#939ca6]">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[#939ca6] min-w-0">
                           <span className="font-semibold text-[#f0ede6]">{reply.author_name}</span>
-                          <span>{reply.author_tag}</span>
+                          <span className="break-all">{reply.author_tag}</span>
                           <span aria-hidden="true">·</span>
                           <time dateTime={reply.created_at}>
                             {new Date(reply.created_at).toLocaleDateString()}
                           </time>
                         </div>
                       </div>
-                      <p className="text-sm leading-relaxed text-[#c9cfd6] pl-11 whitespace-pre-line">
+                      <p className="text-sm leading-relaxed text-[#c9cfd6] pl-0 sm:pl-11 whitespace-pre-line break-words">
                         {reply.content}
                       </p>
                       {reply.image_url && (
-                        <div className="pl-11">
+                        <div className="pl-0 sm:pl-11">
                           <button
                             type="button"
                             onClick={() => setLightboxImage(reply.image_url!)}
@@ -317,12 +312,12 @@ export function ForumView({
               )}
 
               {!user ? (
-                <div className="rounded-xl border border-white/10 bg-[#13171a] p-5 flex items-center justify-between gap-4">
+                <div className="rounded-xl border border-white/10 bg-[#13171a] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <p className="text-sm text-[#a1a8b0]">Sign in to post a reply to this thread.</p>
                   <button
                     type="button"
                     onClick={() => onNavigate('login')}
-                    className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 cursor-pointer"
+                    className="min-h-[40px] rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500 self-start sm:self-auto whitespace-nowrap cursor-pointer"
                   >
                     Sign In
                   </button>
@@ -426,13 +421,13 @@ export function ForumView({
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-6 py-12 space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 border-b border-white/10 pb-6">
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 md:py-12 space-y-6 md:space-y-8">
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 md:gap-6 border-b border-white/10 pb-5 md:pb-6">
         <div>
-          <h1 className="font-display text-3xl md:text-4xl font-bold tracking-tight text-[#f0ede6]">
+          <h1 className="font-display text-2xl sm:text-3xl md:text-4xl font-bold tracking-tight text-[#f0ede6]">
             Community Forum
           </h1>
-          <p className="mt-2 text-base text-[#9ea6af] max-w-2xl">
+          <p className="mt-2 text-sm sm:text-base text-[#9ea6af] max-w-2xl">
             Discuss town builds, propose new realm mechanics, report bugs, or submit appeals.
           </p>
         </div>
@@ -446,7 +441,7 @@ export function ForumView({
             }
             setShowComposer((prev) => !prev);
           }}
-          className="inline-flex items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start"
+          className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer self-start"
         >
           <Plus className="h-4 w-4" />
           New Thread
@@ -576,13 +571,13 @@ export function ForumView({
 
       {/* Filters & Search */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#15191c] p-1 border border-white/10">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#15191c] p-1 border border-white/10 w-full lg:w-auto">
           {FORUM_CATEGORIES.map((cat) => (
             <button
               key={cat}
               type="button"
               onClick={() => setCategory(cat)}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`rounded-md px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 category === cat
                   ? 'bg-emerald-600 text-white'
                   : 'text-[#a1a8b0] hover:text-[#f0ede6]'
@@ -593,14 +588,14 @@ export function ForumView({
           ))}
         </div>
 
-        <div className="relative">
+        <div className="relative w-full lg:w-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#8a939e]" />
           <input
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search threads..."
-            className="w-full lg:w-64 rounded-lg border border-white/15 bg-[#15191c] pl-9 pr-3 py-2 text-sm text-[#f0ede6] placeholder:text-[#7c858f] focus:border-emerald-500 focus:outline-none"
+            className="w-full rounded-lg border border-white/15 bg-[#15191c] pl-9 pr-3 py-2.5 text-base sm:text-sm text-[#f0ede6] placeholder:text-[#7c858f] focus:border-emerald-500 focus:outline-none"
           />
         </div>
       </div>

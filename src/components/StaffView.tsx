@@ -24,6 +24,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { ApiError, api, setStaffToken } from '../api';
 import { EMAILJS_CONFIG, EMAILJS_TEMPLATE_HTML, sendEmailViaEmailJs } from '../lib/emailjs';
+import { optimizeImageUpload } from '../lib/imageUpload';
 import type {
   AdminAuthRequest,
   AdminLogRecord,
@@ -709,22 +710,20 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
     }
   };
 
-  const handleEditProfileUpload = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleEditProfileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 500_000) {
-      setEditError('Profile picture must be a PNG, JPEG, or WebP image under 500 KB.');
-      return;
+    try {
+      const optimized = await optimizeImageUpload(file, {
+        maxDimension: 512,
+        maxBytes: 450_000,
+      });
+      setEditForm((prev) => ({ ...prev, profilePic: optimized }));
+      setEditError('');
+    } catch (err) {
+      setEditError(err instanceof Error ? err.message : 'Unable to process profile picture.');
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setEditForm((prev) => ({ ...prev, profilePic: reader.result as string }));
-        setEditError('');
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleSaveUserInfo = async (e: FormEvent) => {
@@ -769,22 +768,20 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
     return 'Declined';
   };
 
-  const handleAnnouncementPhotoUpload = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleAnnouncementPhotoUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 2_000_000) {
-      setAnnPhotoError('Announcement photo must be a PNG, JPEG, or WebP image under 2 MB.');
-      return;
+    try {
+      const optimized = await optimizeImageUpload(file, {
+        maxDimension: 1280,
+        maxBytes: 900_000,
+      });
+      setAnnUploadedPhoto(optimized);
+      setAnnPhotoError('');
+    } catch (err) {
+      setAnnPhotoError(err instanceof Error ? err.message : 'Unable to process announcement photo.');
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setAnnUploadedPhoto(reader.result);
-        setAnnPhotoError('');
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handlePublishAnnouncement = async (e: FormEvent) => {
@@ -997,7 +994,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
 
   if (checking) {
     return (
-      <div className="mx-auto max-w-4xl px-6 py-14">
+      <div className="mx-auto max-w-4xl px-4 sm:px-6 py-10 md:py-14">
         <div className="h-48 rounded-xl border border-white/10 bg-[#13171a] animate-pulse" />
       </div>
     );
@@ -1008,8 +1005,8 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
 
   if (!authed) {
     return (
-      <div className="mx-auto max-w-md px-6 py-14">
-        <div className="rounded-xl border border-white/10 bg-[#13171a] p-6 md:p-8 space-y-5">
+      <div className="mx-auto max-w-md px-4 sm:px-6 py-10 md:py-14">
+        <div className="rounded-xl border border-white/10 bg-[#13171a] p-5 sm:p-6 md:p-8 space-y-5">
           <div className="flex items-center gap-2.5 text-emerald-400">
             <Shield className="h-5 w-5" />
             <span className="text-xs font-semibold tracking-wide">Staff Access</span>
@@ -1157,7 +1154,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-6 py-12 space-y-8">
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 md:py-12 space-y-6 md:space-y-8">
       <div className="flex flex-col gap-5 border-b border-white/10 pb-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
@@ -1170,7 +1167,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
               <span aria-hidden="true">·</span>
               <span>{currentAdmin?.isSuperAdmin ? 'Head Admin' : 'Admin'}</span>
             </div>
-            <h1 className="mt-1 font-display text-3xl font-bold text-[#f0ede6]">Staff Console</h1>
+            <h1 className="mt-1 font-display text-2xl sm:text-3xl font-bold text-[#f0ede6]">Staff Console</h1>
             <p className="mt-1 text-sm text-[#9ea6af]">
               Review membership applications, manage players, hire admins, publish announcements,
               and configure server ping settings.
@@ -1180,14 +1177,14 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
           <button
             type="button"
             onClick={handleStaffLogout}
-            className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-[#15191c] px-4 py-2 text-xs font-medium text-[#cbd5e1] hover:bg-white/5 whitespace-nowrap shrink-0 self-start sm:self-auto cursor-pointer"
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-lg border border-white/15 bg-[#15191c] px-4 py-2 text-xs font-medium text-[#cbd5e1] hover:bg-white/5 whitespace-nowrap shrink-0 self-start sm:self-auto cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" />
             Admin Sign Out
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#15191c] p-1 border border-white/10 self-start">
+        <div className="flex flex-wrap items-center gap-1 rounded-lg bg-[#15191c] p-1 border border-white/10 w-full sm:w-auto self-start">
           {(
             [
               ['applications', 'Applications & IPs'],
@@ -1614,18 +1611,18 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
               ))}
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full sm:w-auto">
               <span className="font-mono text-xs text-[#939ca6] tabular-nums">
                 {allUsersFiltered.length} {allUsersFiltered.length === 1 ? 'user' : 'users'}
               </span>
-              <div className="relative">
+              <div className="relative w-full sm:w-64">
                 <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#8a939e]" />
                 <input
                   type="search"
                   value={userSearch}
                   onChange={(e) => setUserSearch(e.target.value)}
                   placeholder="Search name, IGN, tag, email..."
-                  className="w-64 rounded-lg border border-white/15 bg-[#15191c] pl-9 pr-3 py-2 text-sm text-[#f0ede6] placeholder:text-[#7c858f] focus:border-emerald-500 focus:outline-none"
+                  className="w-full rounded-lg border border-white/15 bg-[#15191c] pl-9 pr-3 py-2 text-base sm:text-sm text-[#f0ede6] placeholder:text-[#7c858f] focus:border-emerald-500 focus:outline-none"
                 />
               </div>
             </div>

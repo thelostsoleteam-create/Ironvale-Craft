@@ -1,14 +1,42 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { api, setUserToken } from './api';
-import { AnnouncementsView } from './components/AnnouncementsView';
-import { ForgotPasswordView, LoginView, SignupView } from './components/AuthViews';
-import { ForumView } from './components/ForumView';
 import { HomeView } from './components/HomeView';
 import { Navbar } from './components/Navbar';
-import { ProfileView } from './components/ProfileView';
-import { RulesView } from './components/RulesView';
-import { StaffView } from './components/StaffView';
 import type { Announcement, ForumPost, PageView, ServerStatus, UserProfile } from './types';
+
+const AnnouncementsView = lazy(() =>
+  import('./components/AnnouncementsView').then((m) => ({ default: m.AnnouncementsView }))
+);
+const RulesView = lazy(() =>
+  import('./components/RulesView').then((m) => ({ default: m.RulesView }))
+);
+const ForumView = lazy(() =>
+  import('./components/ForumView').then((m) => ({ default: m.ForumView }))
+);
+const LoginView = lazy(() =>
+  import('./components/AuthViews').then((m) => ({ default: m.LoginView }))
+);
+const SignupView = lazy(() =>
+  import('./components/AuthViews').then((m) => ({ default: m.SignupView }))
+);
+const ForgotPasswordView = lazy(() =>
+  import('./components/AuthViews').then((m) => ({ default: m.ForgotPasswordView }))
+);
+const ProfileView = lazy(() =>
+  import('./components/ProfileView').then((m) => ({ default: m.ProfileView }))
+);
+const StaffView = lazy(() =>
+  import('./components/StaffView').then((m) => ({ default: m.StaffView }))
+);
+
+function RouteSkeleton() {
+  return (
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-10 space-y-6">
+      <div className="h-10 w-56 rounded-lg bg-[#13171a] border border-white/10 animate-pulse" />
+      <div className="h-56 rounded-xl bg-[#13171a] border border-white/10 animate-pulse" />
+    </div>
+  );
+}
 
 export default function App() {
   const [activeView, setActiveView] = useState<PageView>('home');
@@ -133,7 +161,7 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-[#0d1012] text-[#f0ede6]">
       <Navbar activeView={activeView} onNavigate={handleNavigate} user={user} serverName={status?.serverName} />
 
-      <main className="flex-1">
+      <main className="flex-1 min-w-0">
         {activeView === 'home' && (
           <HomeView
             status={status}
@@ -147,89 +175,91 @@ export default function App() {
           />
         )}
 
-        {activeView === 'announcements' && (
-          <AnnouncementsView announcements={announcements} loading={annLoading} />
-        )}
+        <Suspense fallback={<RouteSkeleton />}>
+          {activeView === 'announcements' && (
+            <AnnouncementsView announcements={announcements} loading={annLoading} />
+          )}
 
-        {activeView === 'rules' && <RulesView user={user} onNavigate={handleNavigate} />}
+          {activeView === 'rules' && <RulesView user={user} onNavigate={handleNavigate} />}
 
-        {activeView === 'forum' && (
-          <ForumView
-            posts={forumPosts}
-            loading={forumLoading}
-            user={user}
-            selectedThreadId={selectedThreadId}
-            onSelectThread={setSelectedThreadId}
-            onRefreshForum={fetchForum}
-            onNavigate={handleNavigate}
-          />
-        )}
+          {activeView === 'forum' && (
+            <ForumView
+              posts={forumPosts}
+              loading={forumLoading}
+              user={user}
+              selectedThreadId={selectedThreadId}
+              onSelectThread={setSelectedThreadId}
+              onRefreshForum={fetchForum}
+              onNavigate={handleNavigate}
+            />
+          )}
 
-        {activeView === 'login' && (
-          <LoginView
-            onSuccess={(u) => {
-              setUser(u);
-              fetchForum();
-            }}
-            onNavigate={handleNavigate}
-          />
-        )}
+          {activeView === 'login' && (
+            <LoginView
+              onSuccess={(u) => {
+                setUser(u);
+                fetchForum();
+              }}
+              onNavigate={handleNavigate}
+            />
+          )}
 
-        {activeView === 'signup' && <SignupView onNavigate={handleNavigate} />}
+          {activeView === 'signup' && <SignupView onNavigate={handleNavigate} />}
 
-        {activeView === 'forgot-password' && <ForgotPasswordView onNavigate={handleNavigate} />}
+          {activeView === 'forgot-password' && <ForgotPasswordView onNavigate={handleNavigate} />}
 
-        {activeView === 'profile' &&
-          (user ? (
-            <ProfileView user={user} onRefreshProfile={refreshProfile} onLogout={handleLogout} />
-          ) : (
-            <LoginView onSuccess={setUser} onNavigate={handleNavigate} />
-          ))}
+          {activeView === 'profile' &&
+            (user ? (
+              <ProfileView user={user} onRefreshProfile={refreshProfile} onLogout={handleLogout} />
+            ) : (
+              <LoginView onSuccess={setUser} onNavigate={handleNavigate} />
+            ))}
 
-        {activeView === 'staff' && (
-          <StaffView
-            announcements={announcements}
-            onRefreshAll={() => {
-              fetchAnnouncements();
-              fetchStatus();
-            }}
-          />
-        )}
+          {activeView === 'staff' && (
+            <StaffView
+              announcements={announcements}
+              onRefreshAll={() => {
+                fetchAnnouncements();
+                fetchStatus();
+              }}
+            />
+          )}
+        </Suspense>
       </main>
 
-      <footer className="border-t border-white/10 bg-[#0b0d0f] py-8">
-        <div className="mx-auto max-w-6xl px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#8a939e]">
-          <div className="flex items-center gap-2">
+      <footer className="border-t border-white/10 bg-[#0b0d0f] py-6 sm:py-8">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#8a939e] text-center sm:text-left">
+          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-x-2 gap-y-1">
             <span className="font-display font-semibold text-[#d6dce2]">{status?.serverName || 'Ironvale Craft'}</span>
             <button
               type="button"
               onClick={() => handleNavigate('staff')}
               aria-label="Staff Console"
-              className="px-1 text-[#8a939e] hover:text-[#cbd5e1] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500 rounded"
+              className="px-1.5 py-1 text-[#8a939e] hover:text-[#cbd5e1] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-emerald-500 rounded cursor-pointer"
             >
               ·
             </button>
             <span>Not affiliated with Mojang Studios or Microsoft</span>
           </div>
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
             <button
               type="button"
               onClick={() => handleNavigate('rules')}
-              className="hover:text-[#f0ede6] transition-colors cursor-pointer"
+              className="py-1 hover:text-[#f0ede6] transition-colors cursor-pointer whitespace-nowrap"
             >
               Server Rules
             </button>
             <button
               type="button"
               onClick={() => handleNavigate('announcements')}
-              className="hover:text-[#f0ede6] transition-colors cursor-pointer"
+              className="py-1 hover:text-[#f0ede6] transition-colors cursor-pointer whitespace-nowrap"
             >
               Announcements
             </button>
             <button
               type="button"
               onClick={() => handleNavigate('forum')}
-              className="hover:text-[#f0ede6] transition-colors cursor-pointer"
+              className="py-1 hover:text-[#f0ede6] transition-colors cursor-pointer whitespace-nowrap"
             >
               Community Forum
             </button>

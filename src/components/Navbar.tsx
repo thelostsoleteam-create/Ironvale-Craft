@@ -29,17 +29,17 @@ export function Navbar({ activeView, onNavigate, user, serverName }: NavbarProps
 
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0d1012]/90 backdrop-blur-md">
-      <div className="mx-auto flex max-w-6xl items-center justify-between gap-8 px-6 py-4">
+      <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 md:gap-8 px-4 sm:px-6 py-3 sm:py-4">
         {/* Zone 1: Single-element text wordmark */}
         <button
           type="button"
           onClick={() => handleNav('home')}
-          className="font-display text-lg font-bold tracking-tight text-[#f0ede6] whitespace-nowrap shrink-0 hover:text-emerald-400 transition-colors cursor-pointer"
+          className="font-display text-lg font-bold tracking-tight text-[#f0ede6] whitespace-nowrap shrink-0 hover:text-emerald-400 transition-colors cursor-pointer truncate max-w-[65vw] sm:max-w-none"
         >
           {serverName || 'Ironvale Craft'}
         </button>
 
-        {/* Zone 2: 5 concise single-line navigation links */}
+        {/* Zone 2: concise single-line navigation links */}
         <nav className="hidden md:flex items-center gap-7" aria-label="Primary navigation">
           {NAV_LINKS.map((item) => {
             const isActive = activeView === item.view;
@@ -61,7 +61,7 @@ export function Navbar({ activeView, onNavigate, user, serverName }: NavbarProps
         </nav>
 
         {/* Zone 3: 1 primary action */}
-        <div className="flex items-center gap-3 shrink-0">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <button
             type="button"
             onClick={() => handleNav(primaryTarget)}
@@ -73,8 +73,9 @@ export function Navbar({ activeView, onNavigate, user, serverName }: NavbarProps
           <button
             type="button"
             onClick={() => setMobileOpen((prev) => !prev)}
-            className="md:hidden inline-flex items-center justify-center rounded-lg border border-white/10 p-2.5 text-[#f0ede6] hover:bg-white/5"
+            className="md:hidden inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-white/10 text-[#f0ede6] hover:bg-white/5 cursor-pointer"
             aria-label="Toggle navigation menu"
+            aria-expanded={mobileOpen}
           >
             {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
@@ -82,13 +83,13 @@ export function Navbar({ activeView, onNavigate, user, serverName }: NavbarProps
       </div>
 
       {mobileOpen && (
-        <div className="md:hidden border-t border-white/10 bg-[#121619] px-6 py-4 space-y-2">
+        <div className="md:hidden border-t border-white/10 bg-[#121619] px-4 sm:px-6 py-3 space-y-1.5">
           {NAV_LINKS.map((item) => (
             <button
               key={item.view}
               type="button"
               onClick={() => handleNav(item.view)}
-              className={`block w-full text-left rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+              className={`flex items-center w-full min-h-[44px] text-left rounded-lg px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
                 activeView === item.view
                   ? 'bg-emerald-500/10 text-emerald-400'
                   : 'text-[#c4cad0] hover:bg-white/5'
@@ -100,7 +101,7 @@ export function Navbar({ activeView, onNavigate, user, serverName }: NavbarProps
           <button
             type="button"
             onClick={() => handleNav(primaryTarget)}
-            className="mt-2 block w-full rounded-lg bg-emerald-600 px-4 py-2.5 text-center text-sm font-semibold text-white hover:bg-emerald-500"
+            className="mt-2 flex items-center justify-center w-full min-h-[44px] rounded-lg bg-emerald-600 px-4 py-2.5 text-center text-sm font-semibold text-white hover:bg-emerald-500 cursor-pointer"
           >
             {primaryLabel}
           </button>

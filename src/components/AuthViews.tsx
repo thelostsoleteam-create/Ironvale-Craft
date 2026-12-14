@@ -1,8 +1,9 @@
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Mail, ShieldAlert, Upload, X } from 'lucide-react';
 import { useState, type ChangeEvent, type FormEvent } from 'react';
 import { api, setUserToken } from '../api';
-import { SERVER_RULES } from '../lib/rules';
 import { sendEmailViaEmailJs } from '../lib/emailjs';
+import { optimizeImageUpload } from '../lib/imageUpload';
+import { SERVER_RULES } from '../lib/rules';
 import type { PageView, UserProfile } from '../types';
 import { RealmImage } from './RealmImage';
 
@@ -46,8 +47,8 @@ export function LoginView({ onSuccess, onNavigate }: LoginViewProps) {
   };
 
   return (
-    <div className="mx-auto max-w-md px-6 py-14">
-      <div className="rounded-xl border border-white/10 bg-[#13171a] p-6 md:p-8 space-y-6">
+    <div className="mx-auto max-w-md px-4 sm:px-6 py-10 md:py-14">
+      <div className="rounded-xl border border-white/10 bg-[#13171a] p-5 sm:p-6 md:p-8 space-y-6">
         <div>
           <h1 className="font-display text-2xl font-bold text-[#f0ede6]">Sign In to Ironvale</h1>
           <p className="mt-1.5 text-sm text-[#9ea6af]">
@@ -162,25 +163,20 @@ export function SignupView({ onNavigate }: SignupViewProps) {
   const [submitting, setSubmitting] = useState(false);
   const [reviewMessage, setReviewMessage] = useState<string | null>(null);
 
-  const handleFileUpload = (e: ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-      setError('Profile picture must be a PNG, JPEG, or WebP image.');
-      return;
+    try {
+      const optimized = await optimizeImageUpload(file, {
+        maxDimension: 512,
+        maxBytes: 450_000,
+      });
+      setProfilePic(optimized);
+      setError('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to process image.');
     }
-    if (file.size > 500_000) {
-      setError('Profile picture must be smaller than 500 KB.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setProfilePic(reader.result);
-        setError('');
-      }
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -254,8 +250,8 @@ export function SignupView({ onNavigate }: SignupViewProps) {
   }
 
   return (
-    <div className="mx-auto max-w-3xl px-6 py-12">
-      <div className="rounded-xl border border-white/10 bg-[#13171a] p-6 md:p-8 space-y-6">
+    <div className="mx-auto max-w-3xl px-4 sm:px-6 py-8 md:py-12">
+      <div className="rounded-xl border border-white/10 bg-[#13171a] p-5 sm:p-6 md:p-8 space-y-6">
         <div className="border-b border-white/10 pb-5">
           <h1 className="font-display text-2xl md:text-3xl font-bold text-[#f0ede6]">
             Platform Player Registration
@@ -635,8 +631,8 @@ export function ForgotPasswordView({ onNavigate }: ForgotPasswordViewProps) {
   };
 
   return (
-    <div className="mx-auto max-w-md px-6 py-14">
-      <div className="rounded-xl border border-white/10 bg-[#13171a] p-6 md:p-8 space-y-6">
+    <div className="mx-auto max-w-md px-4 sm:px-6 py-10 md:py-14">
+      <div className="rounded-xl border border-white/10 bg-[#13171a] p-5 sm:p-6 md:p-8 space-y-6">
         <button
           type="button"
           onClick={() => onNavigate('login')}

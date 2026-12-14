@@ -1,15 +1,26 @@
 import { Shield } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface RealmImageProps {
   src: string;
   alt: string;
   className?: string;
   fallbackLabel?: string;
+  priority?: boolean;
 }
 
-export function RealmImage({ src, alt, className = '', fallbackLabel }: RealmImageProps) {
+export function RealmImage({
+  src,
+  alt,
+  className = '',
+  fallbackLabel,
+  priority = false,
+}: RealmImageProps) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (!src || failed) {
     return (
@@ -20,7 +31,9 @@ export function RealmImage({ src, alt, className = '', fallbackLabel }: RealmIma
       >
         <Shield className="h-7 w-7 text-emerald-500/70 mb-2" />
         {fallbackLabel && (
-          <span className="text-xs font-medium px-3 text-center text-[#a1a8b0]">{fallbackLabel}</span>
+          <span className="text-xs font-medium px-3 text-center text-[#a1a8b0]">
+            {fallbackLabel}
+          </span>
         )}
       </div>
     );
@@ -30,6 +43,9 @@ export function RealmImage({ src, alt, className = '', fallbackLabel }: RealmIma
     <img
       src={src}
       alt={alt}
+      loading={priority ? 'eager' : 'lazy'}
+      decoding="async"
+      fetchPriority={priority ? 'high' : undefined}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}
       className={className}
