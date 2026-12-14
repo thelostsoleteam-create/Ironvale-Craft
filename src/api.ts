@@ -44,9 +44,20 @@ async function requestJson<T>(
   }
 
   const res = await fetch(url, { ...options, headers });
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  const text = await res.text();
+  let data: (T & { error?: string }) | null = null;
+  if (text) {
+    try {
+      data = JSON.parse(text) as T & { error?: string };
+    } catch {
+      data = null;
+    }
+  }
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    throw new Error(data?.error || `Request failed (${res.status})`);
+  }
+  if (!data || typeof data !== 'object') {
+    throw new Error('Server returned an unexpected response format.');
   }
   return data;
 }

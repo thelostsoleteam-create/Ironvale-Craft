@@ -29,7 +29,9 @@ export default function App() {
     if (!silent) setStatusLoading(true);
     try {
       const data = await api.getServerStatus();
-      setStatus(data);
+      if (data && typeof data === 'object' && typeof data.online === 'boolean') {
+        setStatus(data);
+      }
     } catch {
       // Keep last known status
     } finally {
@@ -41,7 +43,9 @@ export default function App() {
     if (!silent) setAnnLoading(true);
     try {
       const res = await api.getAnnouncements();
-      setAnnouncements(res.announcements);
+      if (Array.isArray(res?.announcements)) {
+        setAnnouncements(res.announcements);
+      }
     } catch {
       // Handled smoothly
     } finally {
@@ -53,7 +57,9 @@ export default function App() {
     if (!silent) setForumLoading(true);
     try {
       const res = await api.getForumPosts();
-      setForumPosts(res.posts);
+      if (Array.isArray(res?.posts)) {
+        setForumPosts(res.posts);
+      }
     } catch {
       // Handled smoothly
     } finally {
@@ -64,7 +70,9 @@ export default function App() {
   const refreshProfile = useCallback(async () => {
     try {
       const res = await api.getMe();
-      setUser(res.user);
+      if (res?.user && typeof res.user === 'object') {
+        setUser(res.user);
+      }
     } catch {
       setUser(null);
       setUserToken(null);

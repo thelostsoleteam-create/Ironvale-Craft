@@ -15,8 +15,9 @@ export function AnnouncementsView({ announcements, loading }: AnnouncementsViewP
   const [selected, setSelected] = useState<Announcement | null>(null);
 
   const filtered = useMemo(() => {
-    if (filter === 'All') return announcements;
-    return announcements.filter((a) => a.category === filter);
+    const list = Array.isArray(announcements) ? announcements : [];
+    if (filter === 'All') return list;
+    return list.filter((a) => a.category === filter);
   }, [announcements, filter]);
 
   return (

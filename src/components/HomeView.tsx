@@ -23,6 +23,8 @@ export function HomeView({
   onNavigate,
   onSelectThread,
 }: HomeViewProps) {
+  const safeAnnouncements = Array.isArray(announcements) ? announcements : [];
+  const safeForumPosts = Array.isArray(forumPosts) ? forumPosts : [];
 
   return (
     <div className="space-y-16 pb-16">
@@ -176,7 +178,7 @@ export function HomeView({
         </div>
 
         <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-6">
-          {announcements.slice(0, 2).map((ann) => (
+          {safeAnnouncements.slice(0, 2).map((ann) => (
             <article
               key={ann.id}
               onClick={() => onNavigate('announcements')}
@@ -244,7 +246,7 @@ export function HomeView({
             </div>
 
             <div className="divide-y divide-white/10 rounded-xl border border-white/10 bg-[#13171a]">
-              {forumPosts.slice(0, 3).map((post) => (
+              {safeForumPosts.slice(0, 3).map((post) => (
                 <button
                   key={post.id}
                   type="button"

@@ -68,8 +68,8 @@ export function ForumView({
         .getForumThread(selectedThreadId)
         .then((res) => {
           if (!cancelled) {
-            setThreadPost(res.post);
-            setReplies(res.replies);
+            if (res?.post) setThreadPost(res.post);
+            if (Array.isArray(res?.replies)) setReplies(res.replies);
           }
         })
         .catch(() => {
@@ -96,8 +96,9 @@ export function ForumView({
   }, [selectedThreadId]);
 
   const filteredPosts = useMemo(() => {
+    const list = Array.isArray(posts) ? posts : [];
     const q = search.trim().toLowerCase();
-    return posts.filter((p) => {
+    return list.filter((p) => {
       const catOk = category === 'All' || p.category === category;
       if (!catOk) return false;
       if (!q) return true;
