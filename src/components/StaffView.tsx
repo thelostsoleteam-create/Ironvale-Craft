@@ -202,6 +202,34 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
       .finally(() => setChecking(false));
   }, []);
 
+  useEffect(() => {
+    if (!authed) return;
+    const refreshStaffLists = async () => {
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const [uRes, aRes, shRes] = await Promise.all([
+          api.getStaffUsers(),
+          api.getStaffAdmins(),
+          api.getSheetsStatus(),
+        ]);
+        setUsers(uRes.users);
+        setCurrentAdmin(aRes.currentAdmin);
+        setAdminsList(aRes.admins);
+        setSheetsStatus(shRes.status);
+        if (aRes.currentAdmin.isSuperAdmin) {
+          const lRes = await api.getAdminLogs();
+          setAdminLogs(lRes.logs);
+        }
+      } catch {
+        // Keep current view stable if transient network issue occurs
+      }
+    };
+    const interval = setInterval(() => {
+      void refreshStaffLists();
+    }, 4000);
+    return () => clearInterval(interval);
+  }, [authed]);
+
   const handleStaffAuth = async (e: FormEvent) => {
     e.preventDefault();
     setAuthError('');

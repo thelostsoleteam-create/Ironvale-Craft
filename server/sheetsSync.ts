@@ -135,16 +135,23 @@ export const IS_SERVERLESS = Boolean(
 const LOCAL_ONLY_SETTINGS = new Set(['sheets_webhook_url', 'sheets_api_secret', 'sheets_disconnected']);
 const ALLOWED_APPS_SCRIPT_HOSTS = new Set(['script.google.com', 'script.googleusercontent.com']);
 const DEFAULT_SHEETS_WEBHOOK_URL =
-  'https://script.google.com/macros/s/AKfycbytj7iEv5v4xOdne-gZzVRxFsQtjQl5SoecCmAZ9GBXpkqsH5FVRVgq_DmTX7ip0DbH/exec';
+  'https://script.google.com/macros/s/AKfycbxeWPBrbpD63577eVEmVe-3mKXauj8O97WNTBPtqoaCSh050yuKZEDA9bNhqbwK02Li/exec';
 const MAX_DIRECT_CELL_LEN = 40_000;
 
 const uploadedBlobIds = new Set<string>();
+const cachedBlobs = new Map<string, string>();
 const dirtyTables = new Set<SyncTableName>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let syncQueue: Promise<void> = Promise.resolve();
 let initPromise: Promise<void> | null = null;
 let refreshPromise: Promise<void> | null = null;
 let lastPulledAtMs = 0;
+let localPollerStarted = false;
+let hydrateListener: (() => void) | null = null;
+
+export function registerHydrateListener(fn: () => void): void {
+  hydrateListener = fn;
+}
 
 interface SyncRuntimeStatus {
   lastSyncAt: string | null;
@@ -295,6 +302,7 @@ function readTableSnapshot(tableNames: readonly SyncTableName[]) {
         if (typeof val === 'string' && val.length > MAX_DIRECT_CELL_LEN) {
           const blobId = crypto.createHash('sha256').update(val).digest('hex').slice(0, 24);
           next[col] = `gs_blob://${blobId}`;
+          cachedBlobs.set(blobId, val);
           if (!uploadedBlobIds.has(blobId)) {
             blobs[blobId] = val;
           }
@@ -349,7 +357,18 @@ function hydrateLocalDatabaseFromTables(incoming: Record<string, unknown>): void
               continue;
             }
             const values = cols.map((col) => {
-              const v = item[col];
+              let v = item[col];
+              if (typeof v === 'string' && v.startsWith('gs_blob://')) {
+                const blobId = v.slice('gs_blob://'.length);
+                const resolved = cachedBlobs.get(blobId);
+                if (resolved) {
+                  v = resolved;
+                }
+              } else if (typeof v === 'string' && v.length > MAX_DIRECT_CELL_LEN) {
+                const blobId = crypto.createHash('sha256').update(v).digest('hex').slice(0, 24);
+                cachedBlobs.set(blobId, v);
+                uploadedBlobIds.add(blobId);
+              }
               if (v === '' && (col === 'user_id' || col === 'admin_pk')) {
                 return null;
               }
@@ -391,6 +410,7 @@ function hydrateLocalDatabaseFromTables(incoming: Record<string, unknown>): void
     }
 
     ensureHeadAdminExists();
+    hydrateListener?.();
   } finally {
     setSuppressMutations(false);
   }
@@ -477,7 +497,10 @@ export async function initSheetsBackend(): Promise<void> {
 
   await enqueueSyncTask(async () => {
     try {
-      let res = await callAppsScript(url, secret, { action: 'pullAll' });
+      let res = await callAppsScript(url, secret, {
+        action: 'pullAll',
+        knownBlobs: Array.from(cachedBlobs.keys()),
+      });
       const incoming = (res.tables && typeof res.tables === 'object' ? res.tables : {}) as Record<
         string,
         unknown[]
@@ -520,6 +543,14 @@ export async function initSheetsBackend(): Promise<void> {
       console.error('[SheetsSync] Startup hydration warning:', runtimeStatus.lastSyncError);
     }
   });
+
+  if (!IS_SERVERLESS && !localPollerStarted) {
+    localPollerStarted = true;
+    const timer = setInterval(() => {
+      void refreshSheetsIfStale(3_000);
+    }, 3_000);
+    if (typeof timer.unref === 'function') timer.unref();
+  }
 }
 
 export function ensureSheetsBackendReady(): Promise<void> {
@@ -531,8 +562,7 @@ export function ensureSheetsBackendReady(): Promise<void> {
   return initPromise;
 }
 
-export async function refreshSheetsIfStale(maxAgeMs = 45_000): Promise<void> {
-  if (!IS_SERVERLESS) return;
+export async function refreshSheetsIfStale(maxAgeMs = 3_000): Promise<void> {
   const { url } = getActiveAppsScriptCredentials();
   if (!url || dirtyTables.size > 0) return;
   if (Date.now() - lastPulledAtMs < maxAgeMs) return;
@@ -553,8 +583,8 @@ export async function refreshSheetsIfStale(maxAgeMs = 45_000): Promise<void> {
       });
   }
 
-  // Never let warm refresh block a Serverless HTTP response into a timeout
-  await Promise.race([refreshPromise, new Promise((resolve) => setTimeout(resolve, 2500))]);
+  // Cap blocking wait at 2.8s so requests stay responsive even if Google Sheets is momentarily slow
+  await Promise.race([refreshPromise, new Promise((resolve) => setTimeout(resolve, 2800))]);
 }
 
 export async function testSheetsConnection(customUrl?: string, customSecret?: string) {
@@ -633,12 +663,16 @@ export async function pullAllFromSheets() {
   dirtyTables.clear();
 
   return enqueueSyncTask(async () => {
-    const res = await callAppsScript(url, secret, { action: 'pullAll' });
+    const res = await callAppsScript(url, secret, {
+      action: 'pullAll',
+      knownBlobs: Array.from(cachedBlobs.keys()),
+    });
     if (!res.tables || typeof res.tables !== 'object') {
       throw new Error('Google Sheets response missing tables payload.');
     }
     hydrateLocalDatabaseFromTables(res.tables as Record<string, unknown>);
     runtimeStatus.lastSyncAt = new Date().toISOString();
+    lastPulledAtMs = Date.now();
     runtimeStatus.lastSyncStatus = 'ok';
     runtimeStatus.lastSyncError = '';
     runtimeStatus.spreadsheetName = String(res.spreadsheetName || runtimeStatus.spreadsheetName);

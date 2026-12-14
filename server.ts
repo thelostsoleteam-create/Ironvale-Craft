@@ -26,6 +26,7 @@ import {
   pullAllFromSheets,
   pushAllToSheets,
   refreshSheetsIfStale,
+  registerHydrateListener,
   saveSheetsConfiguration,
   testSheetsConnection,
 } from './server/sheetsSync.ts';
@@ -256,6 +257,9 @@ export async function getApiApp(): Promise<Express> {
 }
 
 async function createApiApp(): Promise<Express> {
+  registerHydrateListener(() => {
+    statusCache = null;
+  });
   await initDatabase();
   await ensureSheetsBackendReady();
 
@@ -273,13 +277,12 @@ async function createApiApp(): Promise<Express> {
     try {
       await initDatabase();
       await ensureSheetsBackendReady();
-      if (
-        IS_SERVERLESS &&
-        req.method === 'GET' &&
-        !req.path.startsWith('/staff/sheets/') &&
-        req.path !== '/server-status'
-      ) {
-        await refreshSheetsIfStale(45_000);
+      const isReadOrAuthCheck =
+        (req.method === 'GET' && !req.path.startsWith('/staff/sheets/')) ||
+        req.path === '/auth/login' ||
+        req.path === '/staff/login';
+      if (isReadOrAuthCheck) {
+        await refreshSheetsIfStale(3_000);
       }
 
       if (IS_SERVERLESS) {

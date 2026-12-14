@@ -25,39 +25,39 @@ export default function App() {
 
   const [user, setUser] = useState<UserProfile | null>(null);
 
-  const fetchStatus = useCallback(async () => {
-    setStatusLoading(true);
+  const fetchStatus = useCallback(async (silent = false) => {
+    if (!silent) setStatusLoading(true);
     try {
       const data = await api.getServerStatus();
       setStatus(data);
     } catch {
       // Keep last known status
     } finally {
-      setStatusLoading(false);
+      if (!silent) setStatusLoading(false);
     }
   }, []);
 
-  const fetchAnnouncements = useCallback(async () => {
-    setAnnLoading(true);
+  const fetchAnnouncements = useCallback(async (silent = false) => {
+    if (!silent) setAnnLoading(true);
     try {
       const res = await api.getAnnouncements();
       setAnnouncements(res.announcements);
     } catch {
       // Handled smoothly
     } finally {
-      setAnnLoading(false);
+      if (!silent) setAnnLoading(false);
     }
   }, []);
 
-  const fetchForum = useCallback(async () => {
-    setForumLoading(true);
+  const fetchForum = useCallback(async (silent = false) => {
+    if (!silent) setForumLoading(true);
     try {
       const res = await api.getForumPosts();
       setForumPosts(res.posts);
     } catch {
       // Handled smoothly
     } finally {
-      setForumLoading(false);
+      if (!silent) setForumLoading(false);
     }
   }, []);
 
@@ -72,13 +72,34 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    fetchStatus();
-    fetchAnnouncements();
-    fetchForum();
+    fetchStatus(false);
+    fetchAnnouncements(false);
+    fetchForum(false);
 
-    const interval = setInterval(fetchStatus, 25000);
-    return () => clearInterval(interval);
+    const syncVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      void fetchStatus(true);
+      void fetchAnnouncements(true);
+      void fetchForum(true);
+    };
+
+    const interval = setInterval(syncVisible, 3500);
+    document.addEventListener('visibilitychange', syncVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', syncVisible);
+    };
   }, [fetchStatus, fetchAnnouncements, fetchForum]);
+
+  useEffect(() => {
+    if (!user) return;
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshProfile();
+      }
+    }, 3500);
+    return () => clearInterval(interval);
+  }, [user, refreshProfile]);
 
   const handleNavigate = (view: PageView) => {
     setActiveView(view);

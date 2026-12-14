@@ -116,14 +116,16 @@ function setupDatabase(sheetMap) {
   var map = sheetMap || getSheetMap(ss);
   var names = Object.keys(SHEET_SCHEMAS);
   for (var i = 0; i < names.length; i++) {
-    ensureSheet(ss, names[i], map);
+    if (!map[names[i]]) {
+      ensureSheet(ss, names[i], map);
+    }
   }
   return { ss: ss, map: map };
 }
 
 function readTableObjects(ss, tableName, sheetMap) {
   var headers = SHEET_SCHEMAS[tableName];
-  var sheet = ensureSheet(ss, tableName, sheetMap);
+  var sheet = (sheetMap && sheetMap[tableName]) || ensureSheet(ss, tableName, sheetMap);
   var lastRow = sheet.getLastRow();
   if (lastRow <= 1) return [];
 
@@ -154,7 +156,7 @@ function readTableObjects(ss, tableName, sheetMap) {
 
 function writeTableObjects(ss, tableName, objects, sheetMap) {
   var headers = SHEET_SCHEMAS[tableName];
-  var sheet = ensureSheet(ss, tableName, sheetMap);
+  var sheet = (sheetMap && sheetMap[tableName]) || ensureSheet(ss, tableName, sheetMap);
   var existingRows = sheet.getLastRow();
   if (existingRows > 1) {
     sheet.getRange(2, 1, existingRows - 1, headers.length).clearContent();
@@ -183,22 +185,17 @@ function writeTableObjects(ss, tableName, objects, sheetMap) {
   sheet.getRange(2, 1, matrix.length, headers.length).setValues(matrix);
 }
 
-function readAllWithBlobs(ss, sheetMap) {
+function readAllWithBlobs(ss, sheetMap, knownBlobIds) {
   var tables = {};
   var counts = {};
-  var blobRows = readTableObjects(ss, 'media_chunks', sheetMap);
-  counts.media_chunks = blobRows.length;
-  var blobMap = {};
-
-  blobRows.sort(function (a, b) {
-    return Number(a.chunk_index || 0) - Number(b.chunk_index || 0);
-  });
-  for (var i = 0; i < blobRows.length; i++) {
-    var br = blobRows[i];
-    if (!br.blob_id) continue;
-    blobMap[br.blob_id] = (blobMap[br.blob_id] || '') + String(br.chunk_data || '');
+  var knownMap = {};
+  if (knownBlobIds && knownBlobIds.length) {
+    for (var kb = 0; kb < knownBlobIds.length; kb++) {
+      knownMap[knownBlobIds[kb]] = true;
+    }
   }
 
+  var neededBlobRefs = [];
   var names = Object.keys(SHEET_SCHEMAS);
   for (var t = 0; t < names.length; t++) {
     var tableName = names[t];
@@ -212,14 +209,36 @@ function readAllWithBlobs(ss, sheetMap) {
         var val = row[col];
         if (typeof val === 'string' && val.indexOf('gs_blob://') === 0) {
           var blobId = val.slice('gs_blob://'.length);
-          if (blobMap[blobId]) {
-            row[col] = blobMap[blobId];
+          if (!knownMap[blobId]) {
+            neededBlobRefs.push({ row: row, col: col, blobId: blobId });
           }
         }
       }
     }
     tables[tableName] = rows;
     counts[tableName] = rows.length;
+  }
+
+  var chunkSheet = sheetMap && sheetMap.media_chunks;
+  counts.media_chunks = chunkSheet ? Math.max(0, chunkSheet.getLastRow() - 1) : 0;
+
+  if (neededBlobRefs.length > 0 && counts.media_chunks > 0) {
+    var blobRows = readTableObjects(ss, 'media_chunks', sheetMap);
+    var blobMap = {};
+    blobRows.sort(function (a, b) {
+      return Number(a.chunk_index || 0) - Number(b.chunk_index || 0);
+    });
+    for (var i = 0; i < blobRows.length; i++) {
+      var br = blobRows[i];
+      if (!br.blob_id) continue;
+      blobMap[br.blob_id] = (blobMap[br.blob_id] || '') + String(br.chunk_data || '');
+    }
+    for (var n = 0; n < neededBlobRefs.length; n++) {
+      var ref = neededBlobRefs[n];
+      if (blobMap[ref.blobId]) {
+        ref.row[ref.col] = blobMap[ref.blobId];
+      }
+    }
   }
 
   return { tables: tables, counts: counts };
@@ -238,7 +257,7 @@ function appendMediaBlobs(ss, newBlobs, sheetMap) {
     }
   }
 
-  var sheet = ensureSheet(ss, 'media_chunks', sheetMap);
+  var sheet = (sheetMap && sheetMap.media_chunks) || ensureSheet(ss, 'media_chunks', sheetMap);
   var rowsToAppend = [];
   for (var b = 0; b < blobIds.length; b++) {
     var id = blobIds[b];
@@ -263,7 +282,7 @@ function getCounts(ss, sheetMap) {
   var names = Object.keys(SHEET_SCHEMAS);
   for (var i = 0; i < names.length; i++) {
     var name = names[i];
-    var sheet = ensureSheet(ss, name, sheetMap);
+    var sheet = (sheetMap && sheetMap[name]) || ensureSheet(ss, name, sheetMap);
     counts[name] = Math.max(0, sheet.getLastRow() - 1);
   }
   return counts;
@@ -281,7 +300,8 @@ function doGet(e) {
     var map = dbCtx.map;
 
     if (action === 'pullAll') {
-      var allData = readAllWithBlobs(ss, map);
+      var known = params.knownBlobs ? String(params.knownBlobs).split(',').filter(Boolean) : [];
+      var allData = readAllWithBlobs(ss, map, known);
       return jsonResponse({
         ok: true,
         spreadsheetName: ss.getName(),
@@ -332,7 +352,8 @@ function doPost(e) {
     }
 
     if (action === 'pullAll') {
-      var allData = readAllWithBlobs(ss, map);
+      var known = Array.isArray(body.knownBlobs) ? body.knownBlobs : [];
+      var allData = readAllWithBlobs(ss, map, known);
       return jsonResponse({
         ok: true,
         spreadsheetName: ss.getName(),
@@ -373,7 +394,8 @@ function doPost(e) {
         (counts.forum_posts || 0) > 0;
 
       if (hasExistingData) {
-        var loaded = readAllWithBlobs(ss, map);
+        var knownSeed = Array.isArray(body.knownBlobs) ? body.knownBlobs : [];
+        var loaded = readAllWithBlobs(ss, map, knownSeed);
         return jsonResponse({
           ok: true,
           seeded: false,
