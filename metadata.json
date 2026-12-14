@@ -1,0 +1,6 @@
+{
+  "name": "Ironvale Craft",
+  "description": "Community portal for Ironvale Craft Minecraft survival server featuring live player status, server rules, announcements, community forum, and member profiles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
