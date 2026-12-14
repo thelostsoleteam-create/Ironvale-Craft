@@ -146,6 +146,9 @@ let syncQueue: Promise<void> = Promise.resolve();
 let initPromise: Promise<void> | null = null;
 let refreshPromise: Promise<void> | null = null;
 let lastPulledAtMs = 0;
+let lastPullAttemptMs = 0;
+let localMutationEpoch = 0;
+let pendingFlushCount = 0;
 let localPollerStarted = false;
 let hydrateListener: (() => void) | null = null;
 
@@ -426,7 +429,7 @@ function enqueueSyncTask<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 export function hasPendingSheetsFlush(): boolean {
-  return dirtyTables.size > 0 && Boolean(getActiveAppsScriptCredentials().url);
+  return (dirtyTables.size > 0 || pendingFlushCount > 0) && Boolean(getActiveAppsScriptCredentials().url);
 }
 
 export async function flushDirtyTablesNow(): Promise<void> {
@@ -434,43 +437,50 @@ export async function flushDirtyTablesNow(): Promise<void> {
     clearTimeout(flushTimer);
     flushTimer = null;
   }
-  if (dirtyTables.size === 0) return;
   const { url, secret } = getActiveAppsScriptCredentials();
   if (!url) {
     dirtyTables.clear();
     return;
   }
+  if (dirtyTables.size === 0 && pendingFlushCount === 0) return;
 
-  const tablesToPush = Array.from(dirtyTables);
-  dirtyTables.clear();
-
-  await enqueueSyncTask(async () => {
-    try {
-      const { tables, blobs } = readTableSnapshot(tablesToPush);
-      const res = await callAppsScript(url, secret, {
-        action: 'syncTables',
-        tables,
-        blobs,
-      });
-      for (const blobId of Object.keys(blobs)) {
-        uploadedBlobIds.add(blobId);
+  pendingFlushCount++;
+  try {
+    await enqueueSyncTask(async () => {
+      while (dirtyTables.size > 0) {
+        const tablesToPush = Array.from(dirtyTables);
+        dirtyTables.clear();
+        try {
+          const { tables, blobs } = readTableSnapshot(tablesToPush);
+          const res = await callAppsScript(url, secret, {
+            action: 'syncTables',
+            tables,
+            blobs,
+          });
+          for (const blobId of Object.keys(blobs)) {
+            uploadedBlobIds.add(blobId);
+          }
+          runtimeStatus.lastSyncAt = new Date().toISOString();
+          lastPulledAtMs = Date.now();
+          runtimeStatus.lastSyncStatus = 'ok';
+          runtimeStatus.lastSyncError = '';
+          if (typeof res.spreadsheetName === 'string') runtimeStatus.spreadsheetName = res.spreadsheetName;
+          if (typeof res.spreadsheetUrl === 'string') runtimeStatus.spreadsheetUrl = res.spreadsheetUrl;
+          if (res.counts && typeof res.counts === 'object') {
+            runtimeStatus.counts = res.counts as Record<string, number>;
+          }
+        } catch (err) {
+          for (const t of tablesToPush) dirtyTables.add(t);
+          runtimeStatus.lastSyncStatus = 'error';
+          runtimeStatus.lastSyncError = err instanceof Error ? err.message : 'Failed to sync to Google Sheets.';
+          console.error('[SheetsSync] Flush error:', runtimeStatus.lastSyncError);
+          break;
+        }
       }
-      runtimeStatus.lastSyncAt = new Date().toISOString();
-      lastPulledAtMs = Date.now();
-      runtimeStatus.lastSyncStatus = 'ok';
-      runtimeStatus.lastSyncError = '';
-      if (typeof res.spreadsheetName === 'string') runtimeStatus.spreadsheetName = res.spreadsheetName;
-      if (typeof res.spreadsheetUrl === 'string') runtimeStatus.spreadsheetUrl = res.spreadsheetUrl;
-      if (res.counts && typeof res.counts === 'object') {
-        runtimeStatus.counts = res.counts as Record<string, number>;
-      }
-    } catch (err) {
-      for (const t of tablesToPush) dirtyTables.add(t);
-      runtimeStatus.lastSyncStatus = 'error';
-      runtimeStatus.lastSyncError = err instanceof Error ? err.message : 'Failed to sync to Google Sheets.';
-      console.error('[SheetsSync] Flush error:', runtimeStatus.lastSyncError);
-    }
-  });
+    });
+  } finally {
+    pendingFlushCount--;
+  }
 }
 
 function scheduleFlush(): void {
@@ -481,11 +491,12 @@ function scheduleFlush(): void {
   flushTimer = setTimeout(() => {
     flushTimer = null;
     void flushDirtyTablesNow();
-  }, 120);
+  }, 80);
 }
 
 registerMutationListener((tableName) => {
   if ((SYNC_TABLES as readonly string[]).includes(tableName)) {
+    localMutationEpoch++;
     dirtyTables.add(tableName as SyncTableName);
     scheduleFlush();
   }
@@ -497,10 +508,14 @@ export async function initSheetsBackend(): Promise<void> {
 
   await enqueueSyncTask(async () => {
     try {
+      const epochAtStart = localMutationEpoch;
       let res = await callAppsScript(url, secret, {
         action: 'pullAll',
         knownBlobs: Array.from(cachedBlobs.keys()),
       });
+      if (dirtyTables.size > 0 || localMutationEpoch !== epochAtStart) {
+        return;
+      }
       const incoming = (res.tables && typeof res.tables === 'object' ? res.tables : {}) as Record<
         string,
         unknown[]
@@ -509,7 +524,8 @@ export async function initSheetsBackend(): Promise<void> {
         (Array.isArray(incoming.users) && incoming.users.length > 0) ||
         (Array.isArray(incoming.admins) && incoming.admins.length > 0) ||
         (Array.isArray(incoming.announcements) && incoming.announcements.length > 0) ||
-        (Array.isArray(incoming.forum_posts) && incoming.forum_posts.length > 0);
+        (Array.isArray(incoming.forum_posts) && incoming.forum_posts.length > 0) ||
+        (Array.isArray(incoming.server_settings) && incoming.server_settings.length > 0);
 
       if (hasSheetData) {
         hydrateLocalDatabaseFromTables(incoming);
@@ -562,16 +578,48 @@ export function ensureSheetsBackendReady(): Promise<void> {
   return initPromise;
 }
 
+async function pullFromSheetsBackground(): Promise<void> {
+  const { url, secret } = getActiveAppsScriptCredentials();
+  if (!url) return;
+
+  await enqueueSyncTask(async () => {
+    if (dirtyTables.size > 0 || pendingFlushCount > 0) {
+      return;
+    }
+    const epochAtStart = localMutationEpoch;
+    const res = await callAppsScript(url, secret, {
+      action: 'pullAll',
+      knownBlobs: Array.from(cachedBlobs.keys()),
+    });
+    if (!res.tables || typeof res.tables !== 'object') {
+      throw new Error('Google Sheets response missing tables payload.');
+    }
+    // Never overwrite fresh local mutations that occurred while Google Sheets was responding
+    if (dirtyTables.size > 0 || pendingFlushCount > 0 || localMutationEpoch !== epochAtStart) {
+      return;
+    }
+    hydrateLocalDatabaseFromTables(res.tables as Record<string, unknown>);
+    runtimeStatus.lastSyncAt = new Date().toISOString();
+    lastPulledAtMs = Date.now();
+    runtimeStatus.lastSyncStatus = 'ok';
+    runtimeStatus.lastSyncError = '';
+    if (typeof res.spreadsheetName === 'string') runtimeStatus.spreadsheetName = res.spreadsheetName;
+    if (typeof res.spreadsheetUrl === 'string') runtimeStatus.spreadsheetUrl = res.spreadsheetUrl;
+    if (res.counts && typeof res.counts === 'object') {
+      runtimeStatus.counts = res.counts as Record<string, number>;
+    }
+  });
+}
+
 export async function refreshSheetsIfStale(maxAgeMs = 3_000): Promise<void> {
   const { url } = getActiveAppsScriptCredentials();
-  if (!url || dirtyTables.size > 0) return;
-  if (Date.now() - lastPulledAtMs < maxAgeMs) return;
+  if (!url || dirtyTables.size > 0 || pendingFlushCount > 0) return;
+  const latestActivity = Math.max(lastPulledAtMs, lastPullAttemptMs);
+  if (Date.now() - latestActivity < maxAgeMs) return;
 
   if (!refreshPromise) {
-    refreshPromise = pullAllFromSheets()
-      .then(() => {
-        lastPulledAtMs = Date.now();
-      })
+    lastPullAttemptMs = Date.now();
+    refreshPromise = pullFromSheetsBackground()
       .catch((err) => {
         console.warn(
           '[SheetsSync] Background refresh skipped:',
@@ -583,8 +631,9 @@ export async function refreshSheetsIfStale(maxAgeMs = 3_000): Promise<void> {
       });
   }
 
-  // Cap blocking wait at 2.8s so requests stay responsive even if Google Sheets is momentarily slow
-  await Promise.race([refreshPromise, new Promise((resolve) => setTimeout(resolve, 2800))]);
+  // On serverless hosts, wait long enough for pullAll to complete before the response freezes the runtime
+  const waitMs = IS_SERVERLESS ? 12_000 : 2_800;
+  await Promise.race([refreshPromise, new Promise((resolve) => setTimeout(resolve, waitMs))]);
 }
 
 export async function testSheetsConnection(customUrl?: string, customSecret?: string) {
@@ -621,9 +670,9 @@ export async function pushAllToSheets() {
     clearTimeout(flushTimer);
     flushTimer = null;
   }
-  dirtyTables.clear();
 
   return enqueueSyncTask(async () => {
+    dirtyTables.clear();
     const { tables, blobs } = readTableSnapshot(SYNC_TABLES);
     const res = await callAppsScript(url, secret, {
       action: 'syncTables',
@@ -634,6 +683,7 @@ export async function pushAllToSheets() {
       uploadedBlobIds.add(blobId);
     }
     runtimeStatus.lastSyncAt = new Date().toISOString();
+    lastPulledAtMs = Date.now();
     runtimeStatus.lastSyncStatus = 'ok';
     runtimeStatus.lastSyncError = '';
     runtimeStatus.spreadsheetName = String(res.spreadsheetName || runtimeStatus.spreadsheetName);
@@ -660,9 +710,9 @@ export async function pullAllFromSheets() {
     clearTimeout(flushTimer);
     flushTimer = null;
   }
-  dirtyTables.clear();
 
   return enqueueSyncTask(async () => {
+    dirtyTables.clear();
     const res = await callAppsScript(url, secret, {
       action: 'pullAll',
       knownBlobs: Array.from(cachedBlobs.keys()),

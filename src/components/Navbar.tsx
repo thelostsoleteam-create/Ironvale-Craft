@@ -6,6 +6,7 @@ interface NavbarProps {
   activeView: PageView;
   onNavigate: (view: PageView) => void;
   user: UserProfile | null;
+  serverName?: string;
 }
 
 const NAV_LINKS: Array<{ view: PageView; label: string }> = [
@@ -15,7 +16,7 @@ const NAV_LINKS: Array<{ view: PageView; label: string }> = [
   { view: 'forum', label: 'Forum' },
 ];
 
-export function Navbar({ activeView, onNavigate, user }: NavbarProps) {
+export function Navbar({ activeView, onNavigate, user, serverName }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const handleNav = (view: PageView) => {
@@ -35,7 +36,7 @@ export function Navbar({ activeView, onNavigate, user }: NavbarProps) {
           onClick={() => handleNav('home')}
           className="font-display text-lg font-bold tracking-tight text-[#f0ede6] whitespace-nowrap shrink-0 hover:text-emerald-400 transition-colors cursor-pointer"
         >
-          Ironvale Craft
+          {serverName || 'Ironvale Craft'}
         </button>
 
         {/* Zone 2: 5 concise single-line navigation links */}

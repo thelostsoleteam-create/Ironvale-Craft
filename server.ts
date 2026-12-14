@@ -242,7 +242,7 @@ function requireSuperAdmin(req: AuthedRequest, res: Response, next: NextFunction
   next();
 }
 
-let statusCache: { expiresAt: number; data: MinecraftServerStatus } | null = null;
+let pingCache: { key: string; expiresAt: number; ping: Awaited<ReturnType<typeof pingMinecraftServer>> } | null = null;
 
 let cachedAppPromise: Promise<Express> | null = null;
 
@@ -258,7 +258,7 @@ export async function getApiApp(): Promise<Express> {
 
 async function createApiApp(): Promise<Express> {
   registerHydrateListener(() => {
-    statusCache = null;
+    pingCache = null;
   });
   await initDatabase();
   await ensureSheetsBackendReady();
@@ -285,7 +285,11 @@ async function createApiApp(): Promise<Express> {
         await refreshSheetsIfStale(3_000);
       }
 
-      if (IS_SERVERLESS) {
+      const shouldFlushBeforeJson =
+        IS_SERVERLESS ||
+        (req.method !== 'GET' && req.path.startsWith('/staff/') && req.path !== '/staff/login' && !req.path.startsWith('/staff/sheets/'));
+
+      if (shouldFlushBeforeJson) {
         const origJson = res.json.bind(res);
         let flushed = false;
         res.json = ((body: unknown) => {
@@ -308,13 +312,8 @@ async function createApiApp(): Promise<Express> {
     }
   });
 
-  // Live Minecraft Server Status
+  // Live Minecraft Server Status (always reads latest server_settings from DB/Sheets)
   app.get('/api/server-status', async (_req, res) => {
-    if (statusCache && statusCache.expiresAt > Date.now()) {
-      res.json(statusCache.data);
-      return;
-    }
-
     const serverName = getSetting('server_name', 'Ironvale Craft');
     const mcHost = getSetting('mc_host', '').trim();
     const mcPort = Number(getSetting('mc_port', '25565')) || 25565;
@@ -324,7 +323,14 @@ async function createApiApp(): Promise<Express> {
 
     let status: MinecraftServerStatus;
     if (mcHost && isAllowedPublicHost(mcHost)) {
-      const ping = await pingMinecraftServer(mcHost, mcPort);
+      const cacheKey = `${mcHost.toLowerCase()}:${mcPort}`;
+      let ping: Awaited<ReturnType<typeof pingMinecraftServer>>;
+      if (pingCache && pingCache.key === cacheKey && pingCache.expiresAt > Date.now()) {
+        ping = pingCache.ping;
+      } else {
+        ping = await pingMinecraftServer(mcHost, mcPort);
+        pingCache = { key: cacheKey, expiresAt: Date.now() + 15_000, ping };
+      }
       if (ping) {
         status = {
           serverName,
@@ -370,7 +376,6 @@ async function createApiApp(): Promise<Express> {
       };
     }
 
-    statusCache = { expiresAt: Date.now() + 20_000, data: status };
     res.json(status);
   });
 
@@ -1914,12 +1919,28 @@ async function createApiApp(): Promise<Express> {
     });
   });
 
-  app.put('/api/staff/server-settings', requireStaff, (req: AuthedRequest, res) => {
+  app.put('/api/staff/server-settings', requireStaff, async (req: AuthedRequest, res) => {
     const body = req.body as Record<string, string>;
     const serverName = (body.serverName || 'Ironvale Craft').trim().slice(0, 60);
     const displayIp = (body.displayIp || 'play.ironvalecraft.net').trim().slice(0, 120);
-    const mcHost = (body.mcHost || '').trim().slice(0, 253);
-    const mcPort = String(Math.min(65535, Math.max(1, Number(body.mcPort) || 25565)));
+    let rawMcHost = (body.mcHost || '')
+      .trim()
+      .replace(/^(?:https?|minecraft):\/\//i, '')
+      .replace(/\/.*$/, '')
+      .trim();
+    let parsedPortFromHost = '';
+    const hostPortMatch = /^([a-zA-Z0-9.-]{1,253}):(\d{1,5})$/.exec(rawMcHost);
+    if (hostPortMatch) {
+      rawMcHost = hostPortMatch[1];
+      parsedPortFromHost = hostPortMatch[2];
+    }
+    const mcHost = rawMcHost.slice(0, 253);
+    const requestedPort = (body.mcPort || '').trim();
+    const effectivePortNum =
+      parsedPortFromHost && (!requestedPort || requestedPort === '25565')
+        ? Number(parsedPortFromHost)
+        : Number(requestedPort);
+    const mcPort = String(Math.min(65535, Math.max(1, effectivePortNum || 25565)));
     const version = (body.version || 'Java & Bedrock 1.21.4').trim().slice(0, 60);
     const motd = (body.motd || '').trim().slice(0, 180);
     const maxPlayers = String(Math.min(10000, Math.max(1, Number(body.maxPlayers) || 250)));
@@ -1936,7 +1957,7 @@ async function createApiApp(): Promise<Express> {
     setSetting('version', version);
     setSetting('motd', motd);
     setSetting('max_players', maxPlayers);
-    statusCache = null;
+    pingCache = null;
 
     recordAdminLog({
       adminPk: req.admin!.id,
@@ -1949,7 +1970,15 @@ async function createApiApp(): Promise<Express> {
       ipAddress: extractClientIp(req),
     });
 
-    res.json({ ok: true });
+    await flushDirtyTablesNow();
+    const sheetsSummary = getSheetsConfigSummary();
+    const sheetsSynced = !sheetsSummary.configured || sheetsSummary.lastSyncStatus !== 'error';
+
+    res.json({
+      ok: true,
+      sheetsSynced,
+      sheetsError: sheetsSummary.lastSyncStatus === 'error' ? sheetsSummary.lastSyncError : '',
+    });
   });
 
   // Google Sheets Primary Server Management
@@ -2027,7 +2056,7 @@ async function createApiApp(): Promise<Express> {
   app.post('/api/staff/sheets/pull', requireStaff, async (req: AuthedRequest, res) => {
     try {
       const result = await pullAllFromSheets();
-      statusCache = null;
+      pingCache = null;
       recordAdminLog({
         adminPk: req.admin!.id,
         adminId: req.admin!.adminId,

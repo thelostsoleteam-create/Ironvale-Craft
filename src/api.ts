@@ -273,7 +273,7 @@ export const api = {
     motd: string;
     maxPlayers: string;
   }) =>
-    requestJson<{ ok: boolean }>(
+    requestJson<{ ok: boolean; sheetsSynced?: boolean; sheetsError?: string }>(
       '/api/staff/server-settings',
       { method: 'PUT', body: JSON.stringify(payload) },
       staffBearerToken

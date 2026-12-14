@@ -62,26 +62,36 @@ export function ForumView({
     }
 
     let cancelled = false;
-    setThreadLoading(true);
-    api
-      .getForumThread(selectedThreadId)
-      .then((res) => {
-        if (!cancelled) {
-          setThreadPost(res.post);
-          setReplies(res.replies);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setThreadPost(null);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setThreadLoading(false);
-      });
+    const fetchThread = (silent: boolean) => {
+      if (!silent) setThreadLoading(true);
+      api
+        .getForumThread(selectedThreadId)
+        .then((res) => {
+          if (!cancelled) {
+            setThreadPost(res.post);
+            setReplies(res.replies);
+          }
+        })
+        .catch(() => {
+          if (!cancelled && !silent) {
+            setThreadPost(null);
+          }
+        })
+        .finally(() => {
+          if (!cancelled && !silent) setThreadLoading(false);
+        });
+    };
+
+    fetchThread(false);
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchThread(true);
+      }
+    }, 3500);
 
     return () => {
       cancelled = true;
+      clearInterval(interval);
     };
   }, [selectedThreadId]);
 

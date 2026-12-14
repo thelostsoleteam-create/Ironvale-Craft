@@ -123,7 +123,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#0d1012] text-[#f0ede6]">
-      <Navbar activeView={activeView} onNavigate={handleNavigate} user={user} />
+      <Navbar activeView={activeView} onNavigate={handleNavigate} user={user} serverName={status?.serverName} />
 
       <main className="flex-1">
         {activeView === 'home' && (
@@ -192,7 +192,7 @@ export default function App() {
       <footer className="border-t border-white/10 bg-[#0b0d0f] py-8">
         <div className="mx-auto max-w-6xl px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#8a939e]">
           <div className="flex items-center gap-2">
-            <span className="font-display font-semibold text-[#d6dce2]">Ironvale Craft</span>
+            <span className="font-display font-semibold text-[#d6dce2]">{status?.serverName || 'Ironvale Craft'}</span>
             <button
               type="button"
               onClick={() => handleNavigate('staff')}
