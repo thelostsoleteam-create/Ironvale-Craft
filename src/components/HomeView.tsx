@@ -306,10 +306,10 @@ export function HomeView({
                 </p>
               </div>
               <div className="border-t border-white/10 pt-4">
-                <h3 className="text-sm font-semibold text-[#f0ede6]">03. 6-IP Account Guard</h3>
+                <h3 className="text-sm font-semibold text-[#f0ede6]">03. 100-IP Monthly Account Guard</h3>
                 <p className="mt-1 text-sm text-[#939ca6]">
-                  Your IP address is recorded on login; accounts accessed from 6 unique IPs are
-                  automatically suspended for review.
+                  Your IP address is recorded on login; accounts exceeding 100 unique IPs per month
+                  are automatically suspended for review.
                 </p>
               </div>
               <div className="border-t border-white/10 pt-4">

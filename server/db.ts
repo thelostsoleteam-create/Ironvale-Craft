@@ -444,7 +444,7 @@ function initSchemaAndSeed(): void {
         'Scheduled Backup & Anti-Cheat Calibration Window',
         'Maintenance',
         'Rolling world snapshots and packet-filter tuning completed with zero chunk rollbacks and upgraded EU/NA routing.',
-        'We completed our weekly cold-storage world snapshot and upgraded our regional proxy nodes in Frankfurt and Ashburn.\n\nDuring this window we also enabled stricter multi-IP account protection on our web portal: accounts accessed from 6 unique IP addresses are automatically locked until reviewed by staff to stop credential sharing and account hijacking.',
+        'We completed our weekly cold-storage world snapshot and upgraded our regional proxy nodes in Frankfurt and Ashburn.\n\nDuring this window we also enabled multi-IP account protection on our web portal: accounts exceeding 100 unique IP addresses per month are automatically locked until reviewed by staff to stop credential sharing and account hijacking.',
         '/src/assets/images/hero_minecraft_realm_1797182288828.jpg',
         'WardenAlden',
         '@warden_alden',

@@ -33,7 +33,9 @@ import {
 
 dotenv.config();
 
-const MAX_UNIQUE_IPS = 6;
+const MAX_UNIQUE_IPS = 100;
+const USER_IP_WINDOW_DAYS = 30;
+const USER_IP_WINDOW_MS = USER_IP_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SAFE_DATA_IMAGE_REGEX = /^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/;
 const SAFE_PRESET_AVATARS = new Set([
@@ -83,6 +85,15 @@ function getAdminIps(adminPk: number) {
       'SELECT ip_address, first_seen_at, last_seen_at, login_count FROM admin_ips WHERE admin_pk = ? AND last_seen_at >= ? ORDER BY last_seen_at DESC'
     )
     .all(adminPk, monthCutoffIso);
+}
+
+function getUserIps(userId: number) {
+  const monthCutoffIso = new Date(Date.now() - USER_IP_WINDOW_MS).toISOString();
+  return db
+    .prepare(
+      'SELECT ip_address, first_seen_at, last_seen_at, login_count FROM user_ips WHERE user_id = ? AND last_seen_at >= ? ORDER BY last_seen_at DESC'
+    )
+    .all(userId, monthCutoffIso);
 }
 
 function formatAdminRow(row: {
@@ -779,7 +790,7 @@ async function createApiApp(): Promise<Express> {
     });
   });
 
-  // Login Route with 6-IP tracking & automatic suspension
+  // Login Route with 100-IP monthly tracking & automatic suspension
   app.post('/api/auth/login', (req, res) => {
     const body = req.body as { email?: string; password?: string; simulatedIp?: string };
     const email = (body.email || '').trim().toLowerCase();
@@ -829,7 +840,7 @@ async function createApiApp(): Promise<Express> {
       res.status(403).json({
         error:
           user.suspension_reason ||
-          `Account suspended: reached the ${MAX_UNIQUE_IPS}-IP security limit. Contact server staff to appeal.`,
+          `Account suspended: exceeded the ${MAX_UNIQUE_IPS}-IP monthly security limit. Contact server staff to appeal.`,
         status: 'suspended',
       });
       return;
@@ -845,6 +856,9 @@ async function createApiApp(): Promise<Express> {
 
     const clientIp = extractClientIp(req);
     const now = new Date().toISOString();
+    const monthCutoffIso = new Date(Date.now() - USER_IP_WINDOW_MS).toISOString();
+
+    db.prepare('DELETE FROM user_ips WHERE user_id = ? AND last_seen_at < ?').run(user.id, monthCutoffIso);
 
     const knownIp = db
       .prepare('SELECT id FROM user_ips WHERE user_id = ? AND ip_address = ?')
@@ -858,29 +872,26 @@ async function createApiApp(): Promise<Express> {
       );
     } else {
       const ipCountRow = db
-        .prepare('SELECT COUNT(*) as c FROM user_ips WHERE user_id = ?')
-        .get(user.id) as { c: number };
+        .prepare('SELECT COUNT(*) as c FROM user_ips WHERE user_id = ? AND last_seen_at >= ?')
+        .get(user.id, monthCutoffIso) as { c: number };
 
-      const newIpCount = ipCountRow.c + 1;
-      db.prepare(
-        'INSERT INTO user_ips (user_id, ip_address, first_seen_at, last_seen_at, login_count) VALUES (?, ?, ?, ?, 1)'
-      ).run(user.id, clientIp, now, now);
-
-      if (newIpCount >= MAX_UNIQUE_IPS) {
-        const reason = `Account automatically suspended: login activity detected from ${newIpCount} unique IP addresses (limit: ${MAX_UNIQUE_IPS} IPs per user).`;
+      if (ipCountRow.c >= MAX_UNIQUE_IPS) {
+        const reason = `Account automatically suspended: login attempted from a ${MAX_UNIQUE_IPS + 1}th unique IP (${clientIp}) within ${USER_IP_WINDOW_DAYS} days (limit: ${MAX_UNIQUE_IPS} unique IPs per month).`;
         db.prepare("UPDATE users SET status = 'suspended', suspension_reason = ? WHERE id = ?").run(reason, user.id);
         res.status(403).json({
           error: reason,
           status: 'suspended',
-          uniqueIpCount: newIpCount,
+          uniqueIpCount: ipCountRow.c + 1,
         });
         return;
       }
+
+      db.prepare(
+        'INSERT INTO user_ips (user_id, ip_address, first_seen_at, last_seen_at, login_count) VALUES (?, ?, ?, ?, 1)'
+      ).run(user.id, clientIp, now, now);
     }
 
-    const ips = db
-      .prepare('SELECT ip_address, first_seen_at, last_seen_at, login_count FROM user_ips WHERE user_id = ? ORDER BY last_seen_at DESC')
-      .all(user.id);
+    const ips = getUserIps(user.id);
 
     const token = signToken({ sub: user.id, role: 'user', email: user.email });
     const serverAddress =
@@ -1058,9 +1069,7 @@ async function createApiApp(): Promise<Express> {
       return;
     }
 
-    const ips = db
-      .prepare('SELECT ip_address, first_seen_at, last_seen_at, login_count FROM user_ips WHERE user_id = ? ORDER BY last_seen_at DESC')
-      .all(req.auth!.sub);
+    const ips = getUserIps(req.auth!.sub);
 
     const serverAddress =
       getSetting('display_ip', 'cheerleader-td.tun.ply.gg').trim() ||
@@ -1769,8 +1778,9 @@ async function createApiApp(): Promise<Express> {
       .prepare('SELECT id, full_name, nick_name, game_username, website_tag, age, country, profile_pic, about_me, email, agreed_rules, status, suspension_reason, ban_type, ban_until, ban_reason, created_at FROM users ORDER BY id DESC')
       .all() as Array<Record<string, unknown>>;
 
+    const monthCutoffIso = new Date(Date.now() - USER_IP_WINDOW_MS).toISOString();
     const ipStmt = db.prepare(
-      'SELECT ip_address, first_seen_at, last_seen_at, login_count FROM user_ips WHERE user_id = ? ORDER BY last_seen_at DESC'
+      'SELECT ip_address, first_seen_at, last_seen_at, login_count FROM user_ips WHERE user_id = ? AND last_seen_at >= ? ORDER BY last_seen_at DESC'
     );
 
     const enriched = users.map((u) => {
@@ -1805,7 +1815,7 @@ async function createApiApp(): Promise<Express> {
         banUntil: banExpired ? '' : u.ban_until || '',
         banReason: banExpired ? '' : u.ban_reason || '',
         createdAt: u.created_at,
-        ips: ipStmt.all(Number(u.id)),
+        ips: ipStmt.all(Number(u.id), monthCutoffIso),
       };
     });
 

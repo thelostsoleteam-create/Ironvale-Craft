@@ -1389,7 +1389,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                         <span className="font-mono text-[#d1d6dc]">{u.websiteTag}</span>
                         <span className="text-[#8a939e]">·</span>
                         <span className="font-mono text-[#a1a8b0] tabular-nums">
-                          {u.ips.length} / 6 IPs
+                          {u.ips.length} / 100 IPs (30d)
                         </span>
                         <span className="text-[#8a939e]">·</span>
                         <time dateTime={u.createdAt} className="text-[#8a939e]">
@@ -1574,7 +1574,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                       Recorded IP History
                     </h3>
                     <span className="font-mono text-xs text-[#a1a8b0] tabular-nums">
-                      {selectedApplicant.ips.length} / 6 unique IPs
+                      {selectedApplicant.ips.length} / 100 unique IPs (30d)
                     </span>
                   </div>
 
@@ -1725,7 +1725,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                         <span className="font-mono text-[#d1d6dc]">{u.websiteTag}</span>
                         <span className="text-[#8a939e]">·</span>
                         <span className="font-mono text-[#a1a8b0] tabular-nums">
-                          {u.ips.length} / 6 IPs
+                          {u.ips.length} / 100 IPs (30d)
                         </span>
                       </div>
                       <h2 className="font-display text-base font-semibold text-[#f0ede6]">
@@ -1994,7 +1994,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                         <div>
                           <dt className="text-xs text-[#8a939e]">Tracked IPs</dt>
                           <dd className="mt-0.5 font-mono tabular-nums text-[#f0ede6]">
-                            {managedUser.ips.length} / 6 IPs
+                            {managedUser.ips.length} / 100 IPs (30d)
                           </dd>
                         </div>
                       </dl>

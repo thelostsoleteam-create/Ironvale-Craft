@@ -461,7 +461,7 @@ export function SignupView({ onNavigate }: SignupViewProps) {
                 >
                   Ironvale Craft Server Rules
                 </button>
-                , including IP logging for account security (maximum 6 unique IPs per account).
+                , including IP logging for account security (maximum 100 unique IPs per month).
               </span>
             </label>
           </div>

@@ -546,13 +546,14 @@ export function ProfileView({ user, onRefreshProfile, onLogout }: ProfileViewPro
                 </h2>
               </div>
               <span className="font-mono text-sm font-semibold text-[#f0ede6] tabular-nums">
-                {user.ips.length} / {user.maxIpsAllowed} IPs
+                {user.ips.length} / {user.maxIpsAllowed} IPs (30d)
               </span>
             </div>
 
             <p className="text-xs leading-relaxed text-[#939ca6]">
-              Accounts logged into from {user.maxIpsAllowed} unique IP addresses are automatically
-              suspended to prevent account sharing or theft.
+              You may sign in from up to {user.maxIpsAllowed} unique IP addresses per month (rolling
+              30 days). Exceeding {user.maxIpsAllowed} unique IPs in a month automatically suspends
+              your account to prevent sharing or theft.
             </p>
 
             <div className="divide-y divide-white/10 border-t border-white/10">
