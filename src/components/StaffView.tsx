@@ -141,9 +141,13 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
   const [motd, setMotd] = useState('');
   const [maxPlayers, setMaxPlayers] = useState('250');
   const [serverSaving, setServerSaving] = useState(false);
+  const [serverRefreshing, setServerRefreshing] = useState(false);
   const [serverError, setServerError] = useState('');
   const [serverSuccess, setServerSuccess] = useState('');
   const serverFormDirtyRef = useRef(false);
+  const serverSavingRef = useRef(false);
+  const serverSettingsEpochRef = useRef(0);
+  const lastServerSaveAtRef = useRef(0);
 
   // Google Sheets primary server state
   const [sheetsStatus, setSheetsStatus] = useState<SheetsBackendStatus | null>(null);
@@ -154,6 +158,31 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
   const [sheetsMsg, setSheetsMsg] = useState('');
   const [sheetsErr, setSheetsErr] = useState('');
   const [copiedCodeGs, setCopiedCodeGs] = useState(false);
+
+  const applyServerSettingsFields = (sRes: {
+    serverName: string;
+    displayIp: string;
+    mcHost: string;
+    mcPort: string;
+    version: string;
+    motd: string;
+    maxPlayers: string;
+  }) => {
+    setServerName(sRes.serverName);
+    setDisplayIp(sRes.displayIp);
+    setMcHost(sRes.mcHost);
+    setMcPort(sRes.mcPort);
+    setVersion(sRes.version);
+    setMotd(sRes.motd);
+    setMaxPlayers(sRes.maxPlayers);
+  };
+
+  const markServerFormDirty = () => {
+    serverFormDirtyRef.current = true;
+    serverSettingsEpochRef.current += 1;
+    setServerError('');
+    setServerSuccess('');
+  };
 
   const loadSheetsStatus = async () => {
     if (!currentAdmin?.isSuperAdmin) return;
@@ -166,22 +195,26 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
     }
   };
 
-  const loadStaffData = async () => {
+  const loadStaffData = async (forceServerSettings = false) => {
+    const settingsEpochAtStart = serverSettingsEpochRef.current;
     try {
       const [uRes, sRes, aRes] = await Promise.all([
         api.getStaffUsers(),
-        api.getServerSettings(),
+        api.getServerSettings(forceServerSettings),
         api.getStaffAdmins(),
       ]);
       setUsers(uRes.users);
-      setServerName(sRes.serverName);
-      setDisplayIp(sRes.displayIp);
-      setMcHost(sRes.mcHost);
-      setMcPort(sRes.mcPort);
-      setVersion(sRes.version);
-      setMotd(sRes.motd);
-      setMaxPlayers(sRes.maxPlayers);
-      serverFormDirtyRef.current = false;
+      if (
+        forceServerSettings ||
+        (!serverFormDirtyRef.current &&
+          !serverSavingRef.current &&
+          serverSettingsEpochRef.current === settingsEpochAtStart &&
+          Date.now() - lastServerSaveAtRef.current > 10_000)
+      ) {
+        applyServerSettingsFields(sRes);
+        serverFormDirtyRef.current = false;
+        serverSettingsEpochRef.current += 1;
+      }
       setCurrentAdmin(aRes.currentAdmin);
       setAdminsList(aRes.admins);
       if (aRes.currentAdmin.isSuperAdmin) {
@@ -256,23 +289,28 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
     if (!authed) return;
     const refreshStaffLists = async () => {
       if (document.visibilityState !== 'visible') return;
+      const shouldPollServerSettings =
+        !serverFormDirtyRef.current &&
+        !serverSavingRef.current &&
+        Date.now() - lastServerSaveAtRef.current > 10_000;
+      const settingsEpochAtStart = serverSettingsEpochRef.current;
       try {
         const [uRes, aRes, sRes] = await Promise.all([
           api.getStaffUsers(),
           api.getStaffAdmins(),
-          api.getServerSettings(),
+          shouldPollServerSettings ? api.getServerSettings() : Promise.resolve(null),
         ]);
         setUsers(uRes.users);
         setCurrentAdmin(aRes.currentAdmin);
         setAdminsList(aRes.admins);
-        if (!serverFormDirtyRef.current) {
-          setServerName(sRes.serverName);
-          setDisplayIp(sRes.displayIp);
-          setMcHost(sRes.mcHost);
-          setMcPort(sRes.mcPort);
-          setVersion(sRes.version);
-          setMotd(sRes.motd);
-          setMaxPlayers(sRes.maxPlayers);
+        if (
+          sRes &&
+          !serverFormDirtyRef.current &&
+          !serverSavingRef.current &&
+          serverSettingsEpochRef.current === settingsEpochAtStart &&
+          Date.now() - lastServerSaveAtRef.current > 10_000
+        ) {
+          applyServerSettingsFields(sRes);
         }
         if (aRes.currentAdmin.isSuperAdmin) {
           const [lRes, reqRes, shRes] = await Promise.all([
@@ -817,11 +855,33 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
     }
   };
 
+  const handleReloadServerSettings = async () => {
+    setServerError('');
+    setServerSuccess('');
+    setServerRefreshing(true);
+    const epochAtStart = (serverSettingsEpochRef.current += 1);
+    try {
+      const fresh = await api.getServerSettings(true);
+      if (serverSettingsEpochRef.current === epochAtStart && !serverSavingRef.current) {
+        applyServerSettingsFields(fresh);
+        serverFormDirtyRef.current = false;
+        serverSettingsEpochRef.current += 1;
+        setServerSuccess('Loaded latest Live Server Ping settings from server & Google Sheets.');
+      }
+    } catch (err) {
+      setServerError(err instanceof Error ? err.message : 'Unable to reload server settings.');
+    } finally {
+      setServerRefreshing(false);
+    }
+  };
+
   const handleSaveSettings = async (e: FormEvent) => {
     e.preventDefault();
     setActionMsg('');
     setServerError('');
     setServerSuccess('');
+    serverSavingRef.current = true;
+    serverSettingsEpochRef.current += 1;
     setServerSaving(true);
     try {
       const saveRes = await api.updateServerSettings({
@@ -833,14 +893,11 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
         motd,
         maxPlayers,
       });
-      const fresh = await api.getServerSettings();
-      setServerName(fresh.serverName);
-      setDisplayIp(fresh.displayIp);
-      setMcHost(fresh.mcHost);
-      setMcPort(fresh.mcPort);
-      setVersion(fresh.version);
-      setMotd(fresh.motd);
-      setMaxPlayers(fresh.maxPlayers);
+      if (saveRes.settings) {
+        applyServerSettingsFields(saveRes.settings);
+      }
+      lastServerSaveAtRef.current = Date.now();
+      serverSettingsEpochRef.current += 1;
       serverFormDirtyRef.current = false;
       onRefreshAll();
       if (currentAdmin?.isSuperAdmin) {
@@ -865,6 +922,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
       setServerError(msg);
       setActionMsg(msg);
     } finally {
+      serverSavingRef.current = false;
       setServerSaving(false);
     }
   };
@@ -882,7 +940,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
       setSheetsStatus(res.status);
       setSheetsUrlInput('');
       setSheetsSecretInput('');
-      await loadStaffData();
+      await loadStaffData(true);
       onRefreshAll();
       setSheetsMsg(
         `Connected & synced with Google Sheet "${res.ping.spreadsheetName || 'Database'}".`
@@ -936,7 +994,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
     try {
       const res = await api.pullFromSheets();
       setSheetsStatus(res.status);
-      await loadStaffData();
+      await loadStaffData(true);
       onRefreshAll();
       setSheetsMsg('Website database restored from Google Sheets successfully.');
     } catch (err) {
@@ -1215,20 +1273,25 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                 if (id === 'auth_requests') refreshAuthRequests();
                 if (id === 'logs') refreshAdminLogs();
                 if (id === 'sheets') loadSheetsStatus();
-                if (id === 'server' && !serverFormDirtyRef.current) {
+                if (
+                  id === 'server' &&
+                  !serverFormDirtyRef.current &&
+                  !serverSavingRef.current &&
+                  Date.now() - lastServerSaveAtRef.current > 10_000
+                ) {
                   setServerError('');
                   setServerSuccess('');
+                  const settingsEpochAtStart = serverSettingsEpochRef.current;
                   api
                     .getServerSettings()
                     .then((sRes) => {
-                      if (!serverFormDirtyRef.current) {
-                        setServerName(sRes.serverName);
-                        setDisplayIp(sRes.displayIp);
-                        setMcHost(sRes.mcHost);
-                        setMcPort(sRes.mcPort);
-                        setVersion(sRes.version);
-                        setMotd(sRes.motd);
-                        setMaxPlayers(sRes.maxPlayers);
+                      if (
+                        !serverFormDirtyRef.current &&
+                        !serverSavingRef.current &&
+                        serverSettingsEpochRef.current === settingsEpochAtStart &&
+                        Date.now() - lastServerSaveAtRef.current > 10_000
+                      ) {
+                        applyServerSettingsFields(sRes);
                       }
                     })
                     .catch(() => {});
@@ -3069,9 +3132,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                 type="text"
                 value={serverName}
                 onChange={(e) => {
-                  serverFormDirtyRef.current = true;
-                  setServerError('');
-                  setServerSuccess('');
+                  markServerFormDirty();
                   setServerName(e.target.value);
                 }}
                 className="w-full rounded-lg border border-white/15 bg-[#0e1114] px-3 py-2 text-sm text-[#f0ede6]"
@@ -3085,9 +3146,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                 type="text"
                 value={displayIp}
                 onChange={(e) => {
-                  serverFormDirtyRef.current = true;
-                  setServerError('');
-                  setServerSuccess('');
+                  markServerFormDirty();
                   setDisplayIp(e.target.value);
                 }}
                 className="w-full rounded-lg border border-white/15 bg-[#0e1114] px-3 py-2 font-mono text-sm text-[#f0ede6]"
@@ -3101,9 +3160,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                 type="text"
                 value={mcHost}
                 onChange={(e) => {
-                  serverFormDirtyRef.current = true;
-                  setServerError('');
-                  setServerSuccess('');
+                  markServerFormDirty();
                   setMcHost(e.target.value);
                 }}
                 placeholder="e.g. play.myserver.net"
@@ -3114,11 +3171,10 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
               <label className="block text-xs font-medium text-[#b4bcc5] mb-1">Minecraft Port</label>
               <input
                 type="number"
+                inputMode="numeric"
                 value={mcPort}
                 onChange={(e) => {
-                  serverFormDirtyRef.current = true;
-                  setServerError('');
-                  setServerSuccess('');
+                  markServerFormDirty();
                   setMcPort(e.target.value);
                 }}
                 className="w-full rounded-lg border border-white/15 bg-[#0e1114] px-3 py-2 font-mono text-sm text-[#f0ede6]"
@@ -3130,9 +3186,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                 type="text"
                 value={version}
                 onChange={(e) => {
-                  serverFormDirtyRef.current = true;
-                  setServerError('');
-                  setServerSuccess('');
+                  markServerFormDirty();
                   setVersion(e.target.value);
                 }}
                 className="w-full rounded-lg border border-white/15 bg-[#0e1114] px-3 py-2 text-sm text-[#f0ede6]"
@@ -3142,11 +3196,10 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
               <label className="block text-xs font-medium text-[#b4bcc5] mb-1">Max Players</label>
               <input
                 type="number"
+                inputMode="numeric"
                 value={maxPlayers}
                 onChange={(e) => {
-                  serverFormDirtyRef.current = true;
-                  setServerError('');
-                  setServerSuccess('');
+                  markServerFormDirty();
                   setMaxPlayers(e.target.value);
                 }}
                 className="w-full rounded-lg border border-white/15 bg-[#0e1114] px-3 py-2 font-mono text-sm text-[#f0ede6]"
@@ -3160,9 +3213,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
               type="text"
               value={motd}
               onChange={(e) => {
-                serverFormDirtyRef.current = true;
-                setServerError('');
-                setServerSuccess('');
+                markServerFormDirty();
                 setMotd(e.target.value);
               }}
               className="w-full rounded-lg border border-white/15 bg-[#0e1114] px-3 py-2 text-sm text-[#f0ede6]"
@@ -3181,13 +3232,24 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
             </div>
           )}
 
-          <button
-            type="submit"
-            disabled={serverSaving}
-            className="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-          >
-            {serverSaving ? 'Saving & Syncing...' : 'Save Server Settings'}
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              disabled={serverSaving}
+              className="inline-flex min-h-[42px] items-center justify-center rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            >
+              {serverSaving ? 'Saving & Syncing...' : 'Save Server Settings'}
+            </button>
+            <button
+              type="button"
+              onClick={handleReloadServerSettings}
+              disabled={serverSaving || serverRefreshing}
+              className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-white/15 bg-[#0e1114] px-4 py-2.5 text-xs font-medium text-[#cbd5e1] hover:bg-white/5 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${serverRefreshing ? 'animate-spin' : ''}`} />
+              {serverRefreshing ? 'Syncing...' : 'Reload from Sheets'}
+            </button>
+          </div>
         </form>
       )}
 

@@ -339,12 +339,13 @@ async function createApiApp(): Promise<Express> {
     try {
       await initDatabase();
       await ensureSheetsBackendReady();
+      const isStaffForceRefresh = req.method === 'GET' && req.path.startsWith('/staff/') && req.query.force === '1';
       const isReadOrAuthCheck =
         (req.method === 'GET' && !req.path.startsWith('/staff/sheets/')) ||
         req.path === '/auth/login' ||
         req.path === '/staff/login';
       if (isReadOrAuthCheck) {
-        await refreshSheetsIfStale(3_000);
+        await refreshSheetsIfStale(isStaffForceRefresh ? 0 : 3_000);
       }
 
       const shouldFlushBeforeJson =
@@ -355,7 +356,7 @@ async function createApiApp(): Promise<Express> {
         const origJson = res.json.bind(res);
         let flushed = false;
         res.json = ((body: unknown) => {
-          if (flushed || !hasPendingSheetsFlush()) {
+          if (flushed || res.locals.skipAutoSheetsFlush || !hasPendingSheetsFlush()) {
             return origJson(body);
           }
           flushed = true;
@@ -1395,6 +1396,7 @@ async function createApiApp(): Promise<Express> {
       existingPending.ipAddress = clientIp;
       existingPending.requestedAt = now;
       writeAdminAuthRequests(list);
+      res.locals.skipAutoSheetsFlush = true;
       await flushDirtyTablesNow();
       res.json({ ok: true, alreadyPending: true, request: existingPending });
       return;
@@ -1426,6 +1428,7 @@ async function createApiApp(): Promise<Express> {
       ipAddress: clientIp,
     });
 
+    res.locals.skipAutoSheetsFlush = true;
     await flushDirtyTablesNow();
     res.status(201).json({ ok: true, request: newReq });
   });
@@ -1503,6 +1506,7 @@ async function createApiApp(): Promise<Express> {
       ipAddress: extractClientIp(req),
     });
 
+    res.locals.skipAutoSheetsFlush = true;
     await flushDirtyTablesNow();
     res.json({ ok: true, requests: reordered });
   });
@@ -2157,8 +2161,8 @@ async function createApiApp(): Promise<Express> {
     res.json({ ok: true });
   });
 
-  app.get('/api/staff/server-settings', requireStaff, (_req, res) => {
-    res.json({
+  function readServerSettingsResponse() {
+    return {
       serverName: getSetting('server_name', 'Ironvale Craft'),
       displayIp: getSetting('display_ip', 'play.ironvalecraft.net'),
       mcHost: getSetting('mc_host', ''),
@@ -2166,14 +2170,18 @@ async function createApiApp(): Promise<Express> {
       version: getSetting('version', 'Java & Bedrock 1.21.4'),
       motd: getSetting('motd', ''),
       maxPlayers: getSetting('max_players', '250'),
-    });
+    };
+  }
+
+  app.get('/api/staff/server-settings', requireStaff, (_req, res) => {
+    res.json(readServerSettingsResponse());
   });
 
   app.put('/api/staff/server-settings', requireStaff, async (req: AuthedRequest, res) => {
-    const body = req.body as Record<string, string>;
-    const serverName = (body.serverName || 'Ironvale Craft').trim().slice(0, 60);
-    const displayIp = (body.displayIp || 'play.ironvalecraft.net').trim().slice(0, 120);
-    let rawMcHost = (body.mcHost || '')
+    const body = (req.body || {}) as Record<string, unknown>;
+    const serverName = (String(body.serverName ?? '') || 'Ironvale Craft').trim().slice(0, 60) || 'Ironvale Craft';
+    const displayIp = (String(body.displayIp ?? '') || 'play.ironvalecraft.net').trim().slice(0, 120) || 'play.ironvalecraft.net';
+    let rawMcHost = String(body.mcHost ?? '')
       .trim()
       .replace(/^(?:https?|minecraft):\/\//i, '')
       .replace(/\/.*$/, '')
@@ -2185,14 +2193,14 @@ async function createApiApp(): Promise<Express> {
       parsedPortFromHost = hostPortMatch[2];
     }
     const mcHost = rawMcHost.slice(0, 253);
-    const requestedPort = (body.mcPort || '').trim();
+    const requestedPort = String(body.mcPort ?? '').trim();
     const effectivePortNum =
       parsedPortFromHost && (!requestedPort || requestedPort === '25565')
         ? Number(parsedPortFromHost)
         : Number(requestedPort);
     const mcPort = String(Math.min(65535, Math.max(1, effectivePortNum || 25565)));
-    const version = (body.version || 'Java & Bedrock 1.21.4').trim().slice(0, 60);
-    const motd = (body.motd || '').trim().slice(0, 180);
+    const version = (String(body.version ?? '') || 'Java & Bedrock 1.21.4').trim().slice(0, 60) || 'Java & Bedrock 1.21.4';
+    const motd = String(body.motd ?? '').trim().slice(0, 180);
     const maxPlayers = String(Math.min(10000, Math.max(1, Number(body.maxPlayers) || 250)));
 
     if (mcHost && !isAllowedPublicHost(mcHost)) {
@@ -2220,12 +2228,14 @@ async function createApiApp(): Promise<Express> {
       ipAddress: extractClientIp(req),
     });
 
+    res.locals.skipAutoSheetsFlush = true;
     await flushDirtyTablesNow();
     const sheetsSummary = getSheetsConfigSummary();
     const sheetsSynced = !sheetsSummary.configured || sheetsSummary.lastSyncStatus !== 'error';
 
     res.json({
       ok: true,
+      settings: readServerSettingsResponse(),
       sheetsSynced,
       sheetsError: sheetsSummary.lastSyncStatus === 'error' ? sheetsSummary.lastSyncError : '',
     });

@@ -321,7 +321,7 @@ export const api = {
   deleteAnnouncement: (id: number) =>
     requestJson<{ ok: boolean }>(`/api/staff/announcements/${id}`, { method: 'DELETE' }, staffBearerToken),
 
-  getServerSettings: () =>
+  getServerSettings: (force = false) =>
     requestJson<{
       serverName: string;
       displayIp: string;
@@ -330,7 +330,7 @@ export const api = {
       version: string;
       motd: string;
       maxPlayers: string;
-    }>('/api/staff/server-settings', {}, staffBearerToken),
+    }>(`/api/staff/server-settings${force ? '?force=1' : ''}`, {}, staffBearerToken),
 
   updateServerSettings: (payload: {
     serverName: string;
@@ -341,7 +341,20 @@ export const api = {
     motd: string;
     maxPlayers: string;
   }) =>
-    requestJson<{ ok: boolean; sheetsSynced?: boolean; sheetsError?: string }>(
+    requestJson<{
+      ok: boolean;
+      settings?: {
+        serverName: string;
+        displayIp: string;
+        mcHost: string;
+        mcPort: string;
+        version: string;
+        motd: string;
+        maxPlayers: string;
+      };
+      sheetsSynced?: boolean;
+      sheetsError?: string;
+    }>(
       '/api/staff/server-settings',
       { method: 'PUT', body: JSON.stringify(payload) },
       staffBearerToken
