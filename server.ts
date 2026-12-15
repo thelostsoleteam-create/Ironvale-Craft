@@ -59,7 +59,9 @@ function validateForumImage(img: unknown): string | null {
   return null;
 }
 
-const MAX_ADMIN_IPS = 2;
+const MAX_ADMIN_IPS = 150;
+const ADMIN_IP_WINDOW_DAYS = 30;
+const ADMIN_IP_WINDOW_MS = ADMIN_IP_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 
 interface StaffAdminContext {
   id: number;
@@ -75,9 +77,12 @@ interface AuthedRequest extends Request {
 }
 
 function getAdminIps(adminPk: number) {
+  const monthCutoffIso = new Date(Date.now() - ADMIN_IP_WINDOW_MS).toISOString();
   return db
-    .prepare('SELECT ip_address, first_seen_at, last_seen_at, login_count FROM admin_ips WHERE admin_pk = ? ORDER BY last_seen_at DESC')
-    .all(adminPk);
+    .prepare(
+      'SELECT ip_address, first_seen_at, last_seen_at, login_count FROM admin_ips WHERE admin_pk = ? AND last_seen_at >= ? ORDER BY last_seen_at DESC'
+    )
+    .all(adminPk, monthCutoffIso);
 }
 
 function formatAdminRow(row: {
@@ -379,7 +384,7 @@ async function createApiApp(): Promise<Express> {
   app.get('/api/server-status', async (_req, res) => {
     const serverName = getSetting('server_name', 'Ironvale Craft');
     const mcHost = getSetting('mc_host', '').trim();
-    const mcPort = Number(getSetting('mc_port', '25565')) || 25565;
+    const mcPort = Number(getSetting('mc_port', '19132')) || 19132;
     const defaultVersion = getSetting('version', 'Java & Bedrock 1.21.4');
     const defaultMotd = getSetting('motd', 'Season IV: Deepstone Sanctuaries — Survival, Towns & Guild Trials');
     const defaultMax = Number(getSetting('max_players', '250')) || 250;
@@ -879,10 +884,10 @@ async function createApiApp(): Promise<Express> {
 
     const token = signToken({ sub: user.id, role: 'user', email: user.email });
     const serverAddress =
-      getSetting('display_ip', 'play.ironvalecraft.net').trim() ||
+      getSetting('display_ip', 'cheerleader-td.tun.ply.gg').trim() ||
       getSetting('mc_host', '').trim() ||
-      'play.ironvalecraft.net';
-    const serverPort = getSetting('mc_port', '25565').trim() || '25565';
+      'cheerleader-td.tun.ply.gg';
+    const serverPort = getSetting('mc_port', '19132').trim() || '19132';
 
     res.json({
       token,
@@ -1058,10 +1063,10 @@ async function createApiApp(): Promise<Express> {
       .all(req.auth!.sub);
 
     const serverAddress =
-      getSetting('display_ip', 'play.ironvalecraft.net').trim() ||
+      getSetting('display_ip', 'cheerleader-td.tun.ply.gg').trim() ||
       getSetting('mc_host', '').trim() ||
-      'play.ironvalecraft.net';
-    const serverPort = getSetting('mc_port', '25565').trim() || '25565';
+      'cheerleader-td.tun.ply.gg';
+    const serverPort = getSetting('mc_port', '19132').trim() || '19132';
 
     res.json({
       user: {
@@ -1274,6 +1279,9 @@ async function createApiApp(): Promise<Express> {
       }
     }
 
+    const monthCutoffIso = new Date(Date.now() - ADMIN_IP_WINDOW_MS).toISOString();
+    db.prepare('DELETE FROM admin_ips WHERE admin_pk = ? AND last_seen_at < ?').run(adminRow.id, monthCutoffIso);
+
     const knownIp = db
       .prepare('SELECT id FROM admin_ips WHERE admin_pk = ? AND ip_address = ?')
       .get(adminRow.id, clientIp);
@@ -1286,11 +1294,11 @@ async function createApiApp(): Promise<Express> {
       );
     } else {
       const ipCountRow = db
-        .prepare('SELECT COUNT(*) as c FROM admin_ips WHERE admin_pk = ?')
-        .get(adminRow.id) as { c: number };
+        .prepare('SELECT COUNT(*) as c FROM admin_ips WHERE admin_pk = ? AND last_seen_at >= ?')
+        .get(adminRow.id, monthCutoffIso) as { c: number };
 
       if (ipCountRow.c >= MAX_ADMIN_IPS && !isHeadAdmin) {
-        const reason = `Account automatically suspended: login attempted from unauthorized IP (${clientIp}). Allowed limit is ${MAX_ADMIN_IPS} unique IPs. Request authorization from Rahin to restore access.`;
+        const reason = `Account automatically suspended: login attempted from a ${MAX_ADMIN_IPS + 1}th unique IP (${clientIp}) within ${ADMIN_IP_WINDOW_DAYS} days. Allowed limit is ${MAX_ADMIN_IPS} unique IPs per month. Request authorization from Rahin to restore access.`;
         db.prepare("UPDATE admins SET status = 'suspended', suspension_reason = ? WHERE id = ?").run(
           reason,
           adminRow.id
@@ -1300,7 +1308,7 @@ async function createApiApp(): Promise<Express> {
           adminId: adminRow.admin_id,
           adminUsername: adminRow.username,
           adminEmail: adminRow.email,
-          action: 'Admin Auto-Suspended (2-IP Limit)',
+          action: `Admin Auto-Suspended (${MAX_ADMIN_IPS}-IP Monthly Limit)`,
           target: adminRow.admin_id,
           details: reason,
           ipAddress: clientIp,
@@ -2070,6 +2078,29 @@ async function createApiApp(): Promise<Express> {
     res.json({ ok: true });
   });
 
+  function resolveAnnouncementImage(imageUrl: unknown): { ok: true; url: string } | { ok: false; error: string } {
+    const allowedImages = new Set([
+      '/src/assets/images/announcement_season_update_1797182287769.jpg',
+      '/src/assets/images/announcement_guild_tournament_1797182288095.jpg',
+      '/src/assets/images/hero_minecraft_realm_1797182288828.jpg',
+    ]);
+    const rawImage = typeof imageUrl === 'string' ? imageUrl.trim() : '';
+    if (!rawImage) {
+      return { ok: true, url: '/src/assets/images/hero_minecraft_realm_1797182288828.jpg' };
+    }
+    if (allowedImages.has(rawImage)) {
+      return { ok: true, url: rawImage };
+    }
+    if (rawImage.startsWith('data:')) {
+      const validated = validateForumImage(rawImage);
+      if (!validated) {
+        return { ok: false, error: 'Uploaded photo must be a valid PNG, JPEG, or WebP image under 2 MB.' };
+      }
+      return { ok: true, url: validated };
+    }
+    return { ok: true, url: '/src/assets/images/announcement_season_update_1797182287769.jpg' };
+  }
+
   app.post('/api/staff/announcements', requireStaff, (req: AuthedRequest, res) => {
     const { title, category, summary, content, imageUrl } = req.body as {
       title?: string;
@@ -2083,7 +2114,7 @@ async function createApiApp(): Promise<Express> {
     const cleanSummary = (summary || '').trim();
     const cleanContent = (content || '').trim();
     const cleanCategory = (category || 'Patch Notes').trim();
-    const allowedCategories = new Set(['Patch Notes', 'Events', 'Maintenance']);
+    const allowedCategories = new Set(['Patch Notes', 'Events', 'Maintenance', 'Maintenance Break']);
 
     if (cleanTitle.length < 4 || cleanSummary.length < 8 || cleanContent.length < 15) {
       res.status(400).json({ error: 'Please provide a complete title, summary, and announcement body.' });
@@ -2094,22 +2125,10 @@ async function createApiApp(): Promise<Express> {
       return;
     }
 
-    const allowedImages = new Set([
-      '/src/assets/images/announcement_season_update_1797182287769.jpg',
-      '/src/assets/images/announcement_guild_tournament_1797182288095.jpg',
-      '/src/assets/images/hero_minecraft_realm_1797182288828.jpg',
-    ]);
-    const rawImage = typeof imageUrl === 'string' ? imageUrl.trim() : '';
-    let finalImg = '/src/assets/images/announcement_season_update_1797182287769.jpg';
-    if (allowedImages.has(rawImage)) {
-      finalImg = rawImage;
-    } else if (rawImage.startsWith('data:')) {
-      const validated = validateForumImage(rawImage);
-      if (!validated) {
-        res.status(400).json({ error: 'Uploaded photo must be a valid PNG, JPEG, or WebP image under 2 MB.' });
-        return;
-      }
-      finalImg = validated;
+    const imgCheck = resolveAnnouncementImage(imageUrl);
+    if (!imgCheck.ok) {
+      res.status(400).json({ error: imgCheck.error });
+      return;
     }
 
     const authorName = req.admin?.username || req.admin?.adminId || 'Server Staff';
@@ -2122,7 +2141,7 @@ async function createApiApp(): Promise<Express> {
         INSERT INTO announcements (title, category, summary, content, image_url, author_name, author_tag, author_email, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
-      .run(cleanTitle, cleanCategory, cleanSummary, cleanContent, finalImg, authorName, authorTag, authorEmail, now);
+      .run(cleanTitle, cleanCategory, cleanSummary, cleanContent, imgCheck.url, authorName, authorTag, authorEmail, now);
 
     recordAdminLog({
       adminPk: req.admin!.id,
@@ -2164,9 +2183,9 @@ async function createApiApp(): Promise<Express> {
   function readServerSettingsResponse() {
     return {
       serverName: getSetting('server_name', 'Ironvale Craft'),
-      displayIp: getSetting('display_ip', 'play.ironvalecraft.net'),
+      displayIp: getSetting('display_ip', 'cheerleader-td.tun.ply.gg'),
       mcHost: getSetting('mc_host', ''),
-      mcPort: getSetting('mc_port', '25565'),
+      mcPort: getSetting('mc_port', '19132'),
       version: getSetting('version', 'Java & Bedrock 1.21.4'),
       motd: getSetting('motd', ''),
       maxPlayers: getSetting('max_players', '250'),
@@ -2180,7 +2199,7 @@ async function createApiApp(): Promise<Express> {
   app.put('/api/staff/server-settings', requireStaff, async (req: AuthedRequest, res) => {
     const body = (req.body || {}) as Record<string, unknown>;
     const serverName = (String(body.serverName ?? '') || 'Ironvale Craft').trim().slice(0, 60) || 'Ironvale Craft';
-    const displayIp = (String(body.displayIp ?? '') || 'play.ironvalecraft.net').trim().slice(0, 120) || 'play.ironvalecraft.net';
+    const displayIp = (String(body.displayIp ?? '') || 'cheerleader-td.tun.ply.gg').trim().slice(0, 120) || 'cheerleader-td.tun.ply.gg';
     let rawMcHost = String(body.mcHost ?? '')
       .trim()
       .replace(/^(?:https?|minecraft):\/\//i, '')
@@ -2195,10 +2214,10 @@ async function createApiApp(): Promise<Express> {
     const mcHost = rawMcHost.slice(0, 253);
     const requestedPort = String(body.mcPort ?? '').trim();
     const effectivePortNum =
-      parsedPortFromHost && (!requestedPort || requestedPort === '25565')
+      parsedPortFromHost && (!requestedPort || requestedPort === '19132' || requestedPort === '25565')
         ? Number(parsedPortFromHost)
         : Number(requestedPort);
-    const mcPort = String(Math.min(65535, Math.max(1, effectivePortNum || 25565)));
+    const mcPort = String(Math.min(65535, Math.max(1, effectivePortNum || 19132)));
     const version = (String(body.version ?? '') || 'Java & Bedrock 1.21.4').trim().slice(0, 60) || 'Java & Bedrock 1.21.4';
     const motd = String(body.motd ?? '').trim().slice(0, 180);
     const maxPlayers = String(Math.min(10000, Math.max(1, Number(body.maxPlayers) || 250)));

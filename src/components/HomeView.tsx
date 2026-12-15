@@ -195,7 +195,13 @@ export function HomeView({
               </div>
               <div className="p-6">
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#939ca6]">
-                  <span className="text-emerald-400 font-medium">{ann.category}</span>
+                  <span
+                    className={`font-medium ${
+                      ann.category === 'Maintenance Break' ? 'text-amber-400' : 'text-emerald-400'
+                    }`}
+                  >
+                    {ann.category}
+                  </span>
                   <span aria-hidden="true">·</span>
                   <time dateTime={ann.created_at}>
                     {new Date(ann.created_at).toLocaleDateString('en-US', {

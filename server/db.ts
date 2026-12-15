@@ -392,9 +392,9 @@ function initSchemaAndSeed(): void {
 
   const defaultSettings: Record<string, string> = {
     server_name: 'Ironvale Craft',
-    display_ip: 'play.ironvalecraft.net',
+    display_ip: 'cheerleader-td.tun.ply.gg',
     mc_host: process.env.MC_SERVER_HOST || '',
-    mc_port: process.env.MC_SERVER_PORT || '25565',
+    mc_port: process.env.MC_SERVER_PORT || '19132',
     version: 'Java & Bedrock 1.21.4',
     motd: 'Season IV: Deepstone Sanctuaries — Survival, Towns & Guild Trials',
     max_players: '250',

@@ -24,7 +24,7 @@ export interface ServerStatus {
 export interface Announcement {
   id: number;
   title: string;
-  category: 'Patch Notes' | 'Events' | 'Maintenance' | string;
+  category: 'Patch Notes' | 'Events' | 'Maintenance' | 'Maintenance Break' | string;
   summary: string;
   content: string;
   image_url: string;

@@ -1,3 +1,4 @@
+import { AlertTriangle, X } from 'lucide-react';
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { api, setUserToken } from './api';
 import { HomeView } from './components/HomeView';
@@ -52,6 +53,13 @@ export default function App() {
   const [forumLoading, setForumLoading] = useState(true);
 
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [dismissedMaintId, setDismissedMaintId] = useState<number | null>(null);
+  const [pendingAnnouncement, setPendingAnnouncement] = useState<Announcement | null>(null);
+
+  const activeMaintenanceBreak =
+    announcements.find((a) => a.category === 'Maintenance Break') || null;
+  const showMaintenanceBanner =
+    Boolean(activeMaintenanceBreak) && activeMaintenanceBreak?.id !== dismissedMaintId;
 
   const fetchStatus = useCallback(async (silent = false) => {
     if (!silent) setStatusLoading(true);
@@ -127,15 +135,22 @@ export default function App() {
     };
   }, [fetchStatus, fetchAnnouncements, fetchForum]);
 
+  const isSignedIn = Boolean(user);
   useEffect(() => {
-    if (!user) return;
+    if (!isSignedIn) return;
     const interval = setInterval(() => {
       if (document.visibilityState === 'visible') {
         void refreshProfile();
       }
     }, 3500);
     return () => clearInterval(interval);
-  }, [user, refreshProfile]);
+  }, [isSignedIn, refreshProfile]);
+
+  useEffect(() => {
+    if (activeView === 'profile' && isSignedIn) {
+      void refreshProfile();
+    }
+  }, [activeView, isSignedIn, refreshProfile]);
 
   const handleNavigate = (view: PageView) => {
     setActiveView(view);
@@ -161,6 +176,50 @@ export default function App() {
     <div className="min-h-screen flex flex-col bg-[#0d1012] text-[#f0ede6]">
       <Navbar activeView={activeView} onNavigate={handleNavigate} user={user} serverName={status?.serverName} />
 
+      {showMaintenanceBanner && activeMaintenanceBreak && (
+        <div
+          role="region"
+          aria-label="Maintenance Break Notice"
+          className="border-b border-amber-500/25 bg-amber-500/10"
+        >
+          <div className="mx-auto max-w-6xl px-4 sm:px-6 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-4">
+            <div className="flex items-start sm:items-center gap-2.5 min-w-0 text-xs sm:text-sm">
+              <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
+              <p className="text-[#f0ede6] min-w-0">
+                <span className="font-semibold text-amber-300">Maintenance Break</span>
+                <span className="mx-1.5 text-amber-300/60" aria-hidden="true">·</span>
+                <span className="font-medium">{activeMaintenanceBreak.title}</span>
+                {activeMaintenanceBreak.summary && (
+                  <span className="hidden md:inline text-[#cbd5e1]">
+                    {' '}— {activeMaintenanceBreak.summary}
+                  </span>
+                )}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingAnnouncement(activeMaintenanceBreak);
+                  handleNavigate('announcements');
+                }}
+                className="inline-flex min-h-[34px] items-center rounded-md bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Read Notice
+              </button>
+              <button
+                type="button"
+                onClick={() => setDismissedMaintId(activeMaintenanceBreak.id)}
+                className="inline-flex min-h-[34px] min-w-[34px] items-center justify-center rounded-md border border-amber-500/30 text-amber-200 hover:bg-amber-500/20 transition-colors cursor-pointer"
+                aria-label="Dismiss maintenance break notice"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <main className="flex-1 min-w-0">
         {activeView === 'home' && (
           <HomeView
@@ -177,7 +236,12 @@ export default function App() {
 
         <Suspense fallback={<RouteSkeleton />}>
           {activeView === 'announcements' && (
-            <AnnouncementsView announcements={announcements} loading={annLoading} />
+            <AnnouncementsView
+              announcements={announcements}
+              loading={annLoading}
+              initialSelectedAnnouncement={pendingAnnouncement}
+              onConsumeInitialSelected={() => setPendingAnnouncement(null)}
+            />
           )}
 
           {activeView === 'rules' && <RulesView user={user} onNavigate={handleNavigate} />}

@@ -134,9 +134,9 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
 
   // Server settings form
   const [serverName, setServerName] = useState('Ironvale Craft');
-  const [displayIp, setDisplayIp] = useState('play.ironvalecraft.net');
+  const [displayIp, setDisplayIp] = useState('cheerleader-td.tun.ply.gg');
   const [mcHost, setMcHost] = useState('');
-  const [mcPort, setMcPort] = useState('25565');
+  const [mcPort, setMcPort] = useState('19132');
   const [version, setVersion] = useState('Java & Bedrock 1.21.4');
   const [motd, setMotd] = useState('');
   const [maxPlayers, setMaxPlayers] = useState('250');
@@ -454,7 +454,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
       const aRes = await api.getStaffAdmins();
       setCurrentAdmin(aRes.currentAdmin);
       setAdminsList(aRes.admins);
-      setActionMsg(`Added new admin "${newAdminId.trim()}". Their login IP will be saved on first sign-in (max 2 IPs).`);
+      setActionMsg(`Added new admin "${newAdminId.trim()}". Their login IPs will be tracked automatically (up to 150 IPs per month).`);
       setNewAdminId('');
       setNewAdminUsername('');
       setNewAdminEmail('');
@@ -1076,7 +1076,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
             <p className="mt-1.5 text-sm text-[#9ea6af]">
               Head Admin (<span className="font-mono text-[#d6dce2]">Rahin</span>) signs in
               directly. Other admins require approval from{' '}
-              <span className="font-mono text-[#d6dce2]">Rahin</span> (up to 2 saved IPs).
+              <span className="font-mono text-[#d6dce2]">Rahin</span> (up to 150 IPs per month).
             </p>
           </div>
 
@@ -2191,6 +2191,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                   <option value="Patch Notes">Patch Notes</option>
                   <option value="Events">Events</option>
                   <option value="Maintenance">Maintenance</option>
+                  <option value="Maintenance Break">Maintenance Break</option>
                 </select>
               </div>
               <div>
@@ -2284,7 +2285,13 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
               <div key={a.id} className="p-5 flex items-start justify-between gap-4">
                 <div>
                   <p className="text-xs text-[#939ca6]">
-                    <span className="text-emerald-400 font-medium">{a.category}</span>
+                    <span
+                      className={`font-medium ${
+                        a.category === 'Maintenance Break' ? 'text-amber-400' : 'text-emerald-400'
+                      }`}
+                    >
+                      {a.category}
+                    </span>
                     <span className="mx-1.5" aria-hidden="true">·</span>
                     <span className="text-[#d6dce2]">{a.author_name}</span>
                     {a.author_email && (
@@ -2549,15 +2556,15 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                 </div>
                 <span className="font-mono text-xs font-semibold text-[#d6dce2] tabular-nums">
                   {currentAdmin.isSuperAdmin
-                    ? `${currentAdmin.ips.length} recorded IPs`
-                    : `${currentAdmin.ips.length} / 2 authorized IPs`}
+                    ? `${currentAdmin.ips.length} recorded IPs (30d)`
+                    : `${currentAdmin.ips.length} / 150 monthly IPs`}
                 </span>
               </div>
 
               <p className="text-xs text-[#939ca6]">
                 {currentAdmin.isSuperAdmin
                   ? 'Only your Head Admin ID (Rahin) can add new admins, suspend other admins, and unsuspend suspended admin accounts.'
-                  : 'Your first login IP is saved automatically and you may sign in from up to 2 IPs. Logging in from an unauthorized 3rd IP suspends your Admin ID until Head Admin (Rahin) unsuspends it.'}
+                  : 'Your login IPs are saved automatically and you may sign in from up to 150 unique IPs per month (rolling 30 days). Exceeding 150 unique IPs in a month suspends your Admin ID until Head Admin (Rahin) unsuspends it.'}
               </p>
 
               <div className="divide-y divide-white/10 border-t border-white/10">
@@ -2599,8 +2606,8 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                   </h2>
                 </div>
                 <p className="text-xs text-[#939ca6]">
-                  New admins sign in with only their Admin ID and Password. Up to 2 login IPs are
-                  allowed per admin.
+                  New admins sign in with only their Admin ID and Password. Up to 150 unique login
+                  IPs per month (30 days) are allowed per admin.
                 </p>
 
                 <div>
@@ -2682,7 +2689,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                 <div className="rounded-xl border border-white/10 bg-[#13171a] p-5 space-y-3">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                     <h2 className="font-display text-lg font-semibold text-[#f0ede6]">
-                      Admin Roster &amp; 2-IP Lock
+                      Admin Roster &amp; 150-IP Monthly Limit
                     </h2>
                     <span className="font-mono text-xs text-[#9ea6af] tabular-nums">
                       {adminsList.length} {adminsList.length === 1 ? 'admin' : 'admins'}
@@ -2721,7 +2728,7 @@ export function StaffView({ announcements, onRefreshAll }: StaffViewProps) {
                             </span>
                             <span className="text-[#8a939e]">·</span>
                             <span className="font-mono tabular-nums text-[#a1a8b0]">
-                              {adm.isSuperAdmin ? `${adm.ips.length} IPs` : `${adm.ips.length} / 2 IPs`}
+                              {adm.isSuperAdmin ? `${adm.ips.length} IPs (30d)` : `${adm.ips.length} / 150 IPs (30d)`}
                             </span>
                           </div>
 

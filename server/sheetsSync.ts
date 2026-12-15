@@ -354,10 +354,15 @@ function hydrateLocalDatabaseFromTables(incoming: Record<string, unknown>): void
           const insertSql = `INSERT OR REPLACE INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`;
           const stmt = rawDb.prepare(insertSql);
 
-          for (const item of rawList) {
-            if (!item || typeof item !== 'object') continue;
-            if (table === 'server_settings' && LOCAL_ONLY_SETTINGS.has(String(item.key || ''))) {
-              continue;
+          for (const rawItem of rawList) {
+            if (!rawItem || typeof rawItem !== 'object') continue;
+            let item = rawItem;
+            if (table === 'server_settings') {
+              const trimmedKey = String(item.key || '').trim();
+              if (!trimmedKey || LOCAL_ONLY_SETTINGS.has(trimmedKey)) {
+                continue;
+              }
+              item = { ...item, key: trimmedKey };
             }
             const values = cols.map((col) => {
               let v = item[col];
@@ -461,7 +466,9 @@ export async function flushDirtyTablesNow(): Promise<void> {
             uploadedBlobIds.add(blobId);
           }
           runtimeStatus.lastSyncAt = new Date().toISOString();
-          lastPulledAtMs = Date.now();
+          if (tablesToPush.includes('server_settings')) {
+            lastPulledAtMs = Date.now();
+          }
           runtimeStatus.lastSyncStatus = 'ok';
           runtimeStatus.lastSyncError = '';
           if (typeof res.spreadsheetName === 'string') runtimeStatus.spreadsheetName = res.spreadsheetName;
@@ -631,8 +638,8 @@ export async function refreshSheetsIfStale(maxAgeMs = 3_000): Promise<void> {
       });
   }
 
-  // On serverless hosts, wait long enough for pullAll to complete before the response freezes the runtime
-  const waitMs = IS_SERVERLESS ? 12_000 : 2_800;
+  // Wait long enough for pullAll to complete so Sheets edits reflect immediately
+  const waitMs = IS_SERVERLESS ? 12_000 : maxAgeMs === 0 ? 10_000 : 4_000;
   await Promise.race([refreshPromise, new Promise((resolve) => setTimeout(resolve, waitMs))]);
 }
 

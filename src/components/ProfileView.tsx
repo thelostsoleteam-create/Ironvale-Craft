@@ -46,8 +46,8 @@ export function ProfileView({ user, onRefreshProfile, onLogout }: ProfileViewPro
   const [otpLoading, setOtpLoading] = useState(false);
   const [otpError, setOtpError] = useState('');
 
-  const serverAddress = user.serverAddress || 'play.ironvalecraft.net';
-  const serverPort = user.serverPort || '25565';
+  const serverAddress = user.serverAddress || 'cheerleader-td.tun.ply.gg';
+  const serverPort = user.serverPort || '19132';
   const fullServerEndpoint = `${serverAddress}:${serverPort}`;
 
   const handleCopyValue = async (field: 'address' | 'port' | 'full', value: string) => {

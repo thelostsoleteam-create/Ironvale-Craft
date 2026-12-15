@@ -1,18 +1,35 @@
 import { X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Announcement } from '../types';
 import { RealmImage } from './RealmImage';
 
 interface AnnouncementsViewProps {
   announcements: Announcement[];
   loading: boolean;
+  initialSelectedAnnouncement?: Announcement | null;
+  onConsumeInitialSelected?: () => void;
 }
 
-const CATEGORIES = ['All', 'Patch Notes', 'Events', 'Maintenance'] as const;
+const CATEGORIES = ['All', 'Patch Notes', 'Events', 'Maintenance', 'Maintenance Break'] as const;
 
-export function AnnouncementsView({ announcements, loading }: AnnouncementsViewProps) {
+export function AnnouncementsView({
+  announcements,
+  loading,
+  initialSelectedAnnouncement,
+  onConsumeInitialSelected,
+}: AnnouncementsViewProps) {
   const [filter, setFilter] = useState<(typeof CATEGORIES)[number]>('All');
   const [selected, setSelected] = useState<Announcement | null>(null);
+
+  useEffect(() => {
+    if (initialSelectedAnnouncement) {
+      setSelected(initialSelectedAnnouncement);
+      if (initialSelectedAnnouncement.category === 'Maintenance Break') {
+        setFilter('Maintenance Break');
+      }
+      onConsumeInitialSelected?.();
+    }
+  }, [initialSelectedAnnouncement, onConsumeInitialSelected]);
 
   const filtered = useMemo(() => {
     const list = Array.isArray(announcements) ? announcements : [];
@@ -28,8 +45,8 @@ export function AnnouncementsView({ announcements, loading }: AnnouncementsViewP
             Server Announcements
           </h1>
           <p className="mt-2 text-sm sm:text-base text-[#9ea6af] max-w-2xl">
-            Official realm changelogs, seasonal launch dates, tournament schedules, and hardware
-            maintenance windows.
+            Official realm changelogs, seasonal launch dates, tournament schedules, maintenance
+            windows, and live maintenance break notices.
           </p>
         </div>
 
@@ -41,7 +58,9 @@ export function AnnouncementsView({ announcements, loading }: AnnouncementsViewP
               onClick={() => setFilter(cat)}
               className={`rounded-md px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 filter === cat
-                  ? 'bg-emerald-600 text-white'
+                  ? cat === 'Maintenance Break'
+                    ? 'bg-amber-600 text-white'
+                    : 'bg-emerald-600 text-white'
                   : 'text-[#a1a8b0] hover:text-[#f0ede6]'
               }`}
             >
@@ -82,7 +101,13 @@ export function AnnouncementsView({ announcements, loading }: AnnouncementsViewP
               <div className="flex flex-1 flex-col justify-between p-6">
                 <div>
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#939ca6]">
-                    <span className="font-medium text-emerald-400">{item.category}</span>
+                    <span
+                      className={`font-medium ${
+                        item.category === 'Maintenance Break' ? 'text-amber-400' : 'text-emerald-400'
+                      }`}
+                    >
+                      {item.category}
+                    </span>
                     <span aria-hidden="true">·</span>
                     <time dateTime={item.created_at}>
                       {new Date(item.created_at).toLocaleDateString('en-US', {
@@ -147,7 +172,13 @@ export function AnnouncementsView({ announcements, loading }: AnnouncementsViewP
             </div>
             <div className="p-6 md:p-8 space-y-4">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#939ca6]">
-                <span className="font-medium text-emerald-400">{selected.category}</span>
+                <span
+                  className={`font-medium ${
+                    selected.category === 'Maintenance Break' ? 'text-amber-400' : 'text-emerald-400'
+                  }`}
+                >
+                  {selected.category}
+                </span>
                 <span aria-hidden="true">·</span>
                 <time dateTime={selected.created_at}>
                   {new Date(selected.created_at).toLocaleDateString('en-US', {
